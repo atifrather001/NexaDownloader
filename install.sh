@@ -24,6 +24,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# macOS ties a privacy permission to the app's signature. Without a signing
+# identity that changes with every build, and the old entry in Files & Folders
+# then stays listed but does nothing, even when it is switched on. Remove it, so
+# macOS lists the new version. Only needed when the signature changed.
+signature() { codesign -d -r- "$1" 2>/dev/null || true; }
+forget_old_permission() {
+  [ "$1" != "$(signature "$APP_DST")" ] || return 0
+  # Before macOS 27 this permission does not exist and tccutil fails.
+  tccutil reset SystemPolicyAppDataDetailed com.nexadownloader.app >/dev/null 2>&1 || true
+}
+
 if [ ! -d "$APP_SRC" ]; then
   bash "$ROOT/make_app_bundle.sh"
 fi
@@ -33,9 +44,11 @@ echo "==> Installing to $APP_DST..."
 osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
 pkill -x NexaDownloader || true
+OLD_SIGNATURE="$(signature "$APP_DST")"
 rm -rf "$APP_DST"
 cp -a "$APP_SRC" "$APP_DST"
 "$ROOT/sign-app.sh" "$APP_DST" "$SIGN_ID"
+forget_old_permission "$OLD_SIGNATURE"
 open -g "$APP_DST"   # also tells Safari about the extension
 
 echo "==> Connecting the browser extension to the app..."

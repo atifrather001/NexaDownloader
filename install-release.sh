@@ -27,6 +27,17 @@ for arg in "$@"; do
   esac
 done
 
+# macOS ties a privacy permission to the app's signature. Without a signing
+# identity that changes with every build, and the old entry in Files & Folders
+# then stays listed but does nothing, even when it is switched on. Remove it, so
+# macOS lists the new version. Only needed when the signature changed.
+signature() { codesign -d -r- "$1" 2>/dev/null || true; }
+forget_old_permission() {
+  [ "$1" != "$(signature "$APP_DST")" ] || return 0
+  # Before macOS 27 this permission does not exist and tccutil fails.
+  tccutil reset SystemPolicyAppDataDetailed com.nexadownloader.app >/dev/null 2>&1 || true
+}
+
 echo "==> NexaDownloader release installer"
 
 if [ "$REGISTER_ONLY" -eq 0 ]; then
@@ -53,6 +64,7 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
   [ "$UPDATE" -eq 1 ] || osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
   pkill -x NexaDownloader || true
+  OLD_SIGNATURE="$(signature "$APP_DST")"
   rm -rf "$APP_DST"
   if ! cp -R "$APP_SRC" "$APP_DST" 2>/dev/null; then
     echo "    Permission denied; retrying with sudo..."
@@ -64,6 +76,7 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
   # again with --deep would break the Safari extension.
   xattr -dr com.apple.quarantine "$APP_DST" 2>/dev/null || true
   codesign --verify --deep --strict "$APP_DST"
+  forget_old_permission "$OLD_SIGNATURE"
   [ "$UPDATE" -eq 1 ] || open -g "$APP_DST"   # also tells Safari about the extension
   echo "    Installed: $APP_DST"
 fi
