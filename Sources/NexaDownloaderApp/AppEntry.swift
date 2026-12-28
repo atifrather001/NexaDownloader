@@ -45,6 +45,13 @@ struct NexaDownloaderApp: App {
                 Divider()
                 Button("Pause All") { DownloadManager.shared.pauseAll() }
                 Button("Resume All") { DownloadManager.shared.resumeAll() }
+                Button("Clear Completed") { DownloadManager.shared.clearCompleted() }
+                Divider()
+                Button("Show Logs") {
+                    openWindow(id: "main")
+                    DownloadManager.shared.filter = .logs
+                }
+                .keyboardShortcut("l", modifiers: [.command])
             }
         }
     }

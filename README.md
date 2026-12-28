@@ -15,6 +15,10 @@ speed limits, and one-click updates.
 
 - **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), each writing into its own part of the file.
 - **Pause / resume / cancel** individual or all downloads.
+- **Resume** a paused or failed download from where it stopped, or all of them with **Resume All**.
+- **Clear Completed**: takes finished downloads off the list. The files stay where they are.
+- **Logs**: a tab that records every finished download with its date, size and location, also after the list is cleared.
+  **Export CSV…** saves it for Numbers or Excel, and **Clear Logs…** empties it. Neither touches the downloaded files.
 - **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
 - **Safari**: the same button and menu, from an extension inside the app. See [Safari](#safari).
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
@@ -137,6 +141,7 @@ needs Xcode installed; the script uses it automatically.
 
 - `Sources/NexaDownloaderApp/` — the SwiftUI macOS app (main window, download list, settings, about, format picker).
 - `DownloadEngine.swift` — the download list: state, persistence, and starting/stopping transfers.
+- `DownloadLog.swift` + `LogsView.swift` — the Logs tab, kept in `log.json` next to the download list.
 - `HTTPTransfer.swift` — the segmented downloader. It asks for the first byte to learn the size and whether
   the server supports ranges, then N connections write into one `.nexapart` file that is renamed when complete.
   Without range support it uses a single connection.
@@ -168,7 +173,7 @@ Check for Updates, links to this repository, and the version details to paste in
 
 1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`, and commit.
 2. Run `./package-release.sh` on a Mac. It builds for both processor types and makes `dist/NexaDownloader-macOS.zip`.
-3. Publish it as `v` plus the version, for example `gh release create v1.3.0 dist/NexaDownloader-macOS.zip`.
+3. Publish it as `v` plus the version, for example `gh release create v1.4.0 dist/NexaDownloader-macOS.zip`.
 
 Check for Updates looks for that file name and compares the version in the tag.
 

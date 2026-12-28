@@ -92,7 +92,7 @@ struct DownloadRowView: View {
 
             // Controls
             HStack(spacing: 8) {
-                Button(item.isPausable ? "Pause" : item.isFailed ? "Retry" : "Resume") {
+                Button(item.isPausable ? "Pause" : item.isCancelled ? "Start Again" : "Resume") {
                     item.isPausable ? manager.pause(item) : manager.resume(item)
                 }
                 .buttonStyle(.bordered)
@@ -122,10 +122,12 @@ struct DownloadRowView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
-            Button(item.isPausable ? "Pause" : item.isFailed ? "Retry" : "Resume") {
+            Button(item.isPausable ? "Pause" : item.isCancelled ? "Start Again" : "Resume") {
                 item.isPausable ? manager.pause(item) : manager.resume(item)
             }
+            .disabled(item.isComplete)
             Button("Cancel") { manager.cancel(item) }
+                .disabled(!item.isControllable)
             Divider()
             Button("Reveal in Finder") { manager.revealInFinder(item) }
             Button("Copy URL") {

@@ -21,12 +21,27 @@ struct ContentView: View {
                     Text("Active").tag(DownloadFilter.active)
                     Text("Completed").tag(DownloadFilter.completed)
                     Text("Failed").tag(DownloadFilter.failed)
+                    Text("Logs").tag(DownloadFilter.logs)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
 
                 Spacer(minLength: 0)
+
+                Group {
+                    if manager.filter == .logs {
+                        LogActions(log: manager.log)
+                    } else {
+                        Button("Resume All", systemImage: "play.fill") { manager.resumeAll() }
+                            .help("Continue all paused and failed downloads")
+                            .disabled(manager.resumableItems.isEmpty)
+                        Button("Clear Completed", systemImage: "checkmark.circle") { manager.clearCompleted() }
+                            .help("Take finished downloads off this list. The files and the log are kept.")
+                            .disabled(!manager.hasCompleted)
+                    }
+                }
+                .buttonStyle(.bordered)
 
                 // About, then Settings all the way to the right.
                 iconButton("info.circle.fill", "About NexaDownloader") { manager.sheet = .about }
@@ -38,8 +53,11 @@ struct ContentView: View {
 
             Divider()
 
-            // Download list
-            DownloadListView(manager: manager)
+            if manager.filter == .logs {
+                LogsView(log: manager.log)
+            } else {
+                DownloadListView(manager: manager)
+            }
         }
         .frame(minWidth: 900, minHeight: 600)
         .sheet(item: $manager.sheet) { sheet in

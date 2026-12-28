@@ -62,6 +62,9 @@ final class DownloadItem: ObservableObject, Identifiable {
     var isPausable: Bool { isActive }
     var isControllable: Bool { isActive || status == .paused }
     var canResume: Bool { status == .paused || status == .failed }
+    /// Cancelling deletes what was downloaded, so there is nothing to resume from.
+    var isCancelled: Bool { isFailed && error == Self.cancelled }
+    static let cancelled = "Cancelled"
 
     var displayName: String { destinationURL?.lastPathComponent ?? filename }
 
@@ -99,7 +102,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     var statusLabel: String {
         switch status {
         case .completed: return "Completed"
-        case .failed: return error.map { "Failed: \($0)" } ?? "Failed"
+        case .failed: return isCancelled ? Self.cancelled : error.map { "Failed: \($0)" } ?? "Failed"
         case .paused: return "Paused"
         case .queued: return "Queued"
         case .resolving: return "Connecting…"
@@ -284,6 +287,7 @@ final class DownloadManager: ObservableObject {
         case .active: return items.filter { $0.isActive }
         case .completed: return items.filter { $0.isComplete }
         case .failed: return items.filter { $0.isFailed }
+        case .logs: return []
         }
     }
 
@@ -311,8 +315,13 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    /// Downloads whose progress is shown by the menu in the browser.
-    private var startedFromMenu: Set<UUID> = []
+    /// Every finished download, kept when the list is cleared.
+    private(set) lazy var log = DownloadLog(fileURL: supportFolder.appendingPathComponent("log.json"),
+                                            saveQueue: saveQueue, existing: items)
+
+    /// Downloads that must not open the format picker if they turn out to be a web page:
+    /// those followed by the menu in the browser, and those resumed together.
+    private var withoutPicker: Set<UUID> = []
     private var transfers: [UUID: Transfer] = [:]
     private let saveQueue = DispatchQueue(label: "com.nexadownloader.save")
     private var ticker: Timer?
@@ -321,6 +330,7 @@ final class DownloadManager: ObservableObject {
     private init() {
         RateLimiter.shared.setLimit(kbps: Preferences.shared.maxSpeedKBps)
         loadDownloads()
+        _ = log
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
@@ -391,7 +401,7 @@ final class DownloadManager: ObservableObject {
         let item = DownloadItem(id: id ?? UUID(), url: url, folder: folder, segmentCount: segmentCount)
         item.referrer = referrer
         item.title = title
-        if id != nil { startedFromMenu.insert(item.id) }
+        if id != nil { withoutPicker.insert(item.id) }
         items.append(item)
         begin(item)
     }
@@ -431,9 +441,10 @@ final class DownloadManager: ObservableObject {
         setStatus(.paused, for: item)
     }
 
-    /// Resume a paused download, or retry a failed one.
+    /// Continue a paused or failed download from where it stopped.
     func resume(_ item: DownloadItem) {
         guard item.canResume else { return }
+        withoutPicker.remove(item.id)
         begin(item)
     }
 
@@ -441,7 +452,7 @@ final class DownloadManager: ObservableObject {
         guard item.isControllable else { return }
         stopTransfer(for: item)
         discardPartialData(for: item)
-        item.error = "Cancelled"
+        item.error = DownloadItem.cancelled
         setStatus(.failed, for: item)
     }
 
@@ -454,8 +465,22 @@ final class DownloadManager: ObservableObject {
 
     func pauseAll() { items.forEach(pause) }
 
+    /// Paused and failed downloads, but not those the user cancelled.
+    var resumableItems: [DownloadItem] { items.filter { $0.canResume && !$0.isCancelled } }
+
     func resumeAll() {
-        for item in items where item.status == .paused { resume(item) }
+        for item in resumableItems {
+            withoutPicker.insert(item.id)
+            begin(item)
+        }
+    }
+
+    var hasCompleted: Bool { items.contains { $0.isComplete } }
+
+    /// Takes finished downloads off the list. The files and the log are kept.
+    func clearCompleted() {
+        items.removeAll { $0.isComplete }
+        saveDownloads()
     }
 
     func revealInFinder(_ item: DownloadItem) {
@@ -519,10 +544,12 @@ final class DownloadManager: ObservableObject {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
             if let size { item.totalBytes = size; item.downloadedBytes = size }
             if item.ytDlpJob != nil { try? FileManager.default.removeItem(at: ytDlpTempFolder(for: item)) }
+            item.status = .completed
+            log.add(item)
             setStatus(.completed, for: item)
         case .webPage:
             stopTransfer(for: item)
-            if useYtDlp && !startedFromMenu.contains(item.id) {
+            if useYtDlp && !withoutPicker.contains(item.id) {
                 // Look for the video on that page instead.
                 items.removeAll { $0.id == item.id }
                 saveDownloads()
@@ -618,6 +645,6 @@ final class DownloadManager: ObservableObject {
 
 // MARK: - DownloadFilter
 enum DownloadFilter: String, CaseIterable, Identifiable, Hashable {
-    case all, active, completed, failed
+    case all, active, completed, failed, logs
     var id: String { rawValue }
 }

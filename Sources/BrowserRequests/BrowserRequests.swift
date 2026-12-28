@@ -61,11 +61,16 @@ func openInApp(_ action: String, _ fields: Message) -> Bool {
 
 func savedDownload(_ id: Any?) -> Message? {
     guard let id = id as? String else { return nil }
-    let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("com.nexadownloader/downloads.json")
-    guard let data = try? Data(contentsOf: file),
-          let list = try? JSONSerialization.jsonObject(with: data) as? [Message] else { return nil }
-    return list.first { ($0["id"] as? String)?.caseInsensitiveCompare(id) == .orderedSame }
+    func find(in name: String) -> Message? {
+        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("com.nexadownloader/\(name)")
+        guard let data = try? Data(contentsOf: file),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [Message] else { return nil }
+        return list.first { ($0["id"] as? String)?.caseInsensitiveCompare(id) == .orderedSame }
+    }
+    if let item = find(in: "downloads.json") { return item }
+    // Finished and cleared from the list, but still in the log.
+    return find(in: "log.json").map { ["status": "completed", "destinationURL": $0["file"] ?? ""] }
 }
 
 /// Carries out one request from the extension and returns the answer.
