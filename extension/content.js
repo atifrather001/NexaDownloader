@@ -1,61 +1,24 @@
 // content.js
-// Injects a floating "Nexa" download button over video elements on any site.
-// Clicking sends the page/video URL to the NexaDownloader Mac app (via the
-// native-messaging host), which opens a format-picker window (resolutions
-// high→low, audio, SRT subtitles) and starts the download.
+// Lightweight, non-invasive browser integration for NexaDownloader.
+//
+// Design notes (why this is safe on heavy sites like YouTube):
+//  - We NEVER move or re-parent the page's <video> element. It stays exactly
+//    where the site put it.
+//  - The "Nexa" overlay button lives in a single fixed-position layer we own,
+//    repositioned on scroll/resize with requestAnimationFrame throttling.
+//  - No full-page scan on every DOM mutation. We use a light interval plus
+//    scroll/resize, and detect downloadable links on hover only.
 
 (function () {
-  const ADDED = "data-nexa-btn";
-  const POLL_MS = 1500;
+  const FILE_EXT_RE =
+    /\.(mp4|mov|mkv|avi|webm|mp3|wav|aac|flac|m4a|zip|dmg|pkg|pdf|epub|rar|7z|tar|gz|iso|docx|xlsx|pptx|apk)(\?|#|$)/i;
 
   function pageUrl() {
-    try { return location.href; } catch { return ""; }
+    try { return location.href; } catch (_) { return ""; }
   }
 
-  function createButton(onClick) {
-    const btn = document.createElement("button");
-    btn.textContent = "Nexa";
-    btn.title = "Download this video with NexaDownloader";
-    btn.style.cssText =
-      "position:absolute;z-index:2147483647;background:#0078d4;color:#fff;border:none;" +
-      "border-radius:6px;padding:6px 10px;font-size:12px;font-weight:600;" +
-      "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.3);" +
-      "white-space:nowrap;line-height:1;";
-    btn.onclick = (e) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      onClick();
-    };
-    return btn;
-  }
-
-  function placeButton(btn, video) {
-    const rect = video.getBoundingClientRect();
-    if (rect.width < 80 || rect.height < 60) return; // too small to matter
-    btn.style.top = (rect.top + window.scrollY + 8) + "px";
-    btn.style.left = (rect.left + window.scrollX + rect.width - btn.offsetWidth - 8) + "px";
-    btn.style.position = "absolute";
-  }
-
-  function attach(video) {
-    if (video.dataset[ADDED]) return;
-    const existing = video.closest(".nexa-video-wrapper")?.querySelector(".nexa-btn");
-    if (existing) return;
-
-    const wrapper = document.createElement("div");
-    wrapper.className = "nexa-video-wrapper";
-    wrapper.style.position = "relative";
-    wrapper.style.display = "inline-block";
-
-    // Wrap the video so we can absolutely position the button over it.
-    const parent = video.parentNode;
-    if (parent) {
-      parent.insertBefore(wrapper, video);
-      wrapper.appendChild(video);
-    }
-
-    const btn = createButton(() => {
-      const url = video.currentSrc || video.src || pageUrl();
+  function send(url) {
+    try {
       chrome.runtime.sendMessage({
         action: "download",
         url: url,
@@ -63,65 +26,137 @@
         title: document.title,
         segments: 8
       });
-    });
-    btn.className = "nexa-btn";
-    btn.dataset[ADDED] = "1";
-    wrapper.appendChild(btn);
-
-    // Reposition on layout changes.
-    const ro = new ResizeObserver(() => placeButton(btn, video));
-    ro.observe(video);
-    // Also re-place on scroll.
-    window.addEventListener("scroll", () => placeButton(btn, video), { passive: true });
-
-    placeButton(btn, video);
-  }
-
-  // Also add a small "Nexa" button next to direct downloadable file links.
-  const FILE_EXT_RE = /\.(mp4|mov|mkv|avi|webm|mp3|wav|aac|flac|m4a|zip|dmg|pkg|pdf|epub|rar|7z|tar|gz|iso|docx|xlsx|pptx|apk)(\?|#|$)/i;
-
-  function isDownloadableFileLink(a) {
-    try {
-      const u = new URL(a.href, location.href);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-      return FILE_EXT_RE.test(decodeURIComponent(u.pathname));
-    } catch {
-      return false;
+    } catch (_) {
+      // Extension context can be invalidated after reload; ignore silently.
     }
   }
 
-  function attachLinkButton(a) {
-    if (a.dataset.nexaLinkBtn) return;
-    if (!isDownloadableFileLink(a)) return;
-    a.dataset.nexaLinkBtn = "1";
-    const btn = createButton(() => {
-      chrome.runtime.sendMessage({
-        action: "download",
-        url: a.href,
-        referrer: pageUrl(),
-        title: document.title,
-        segments: 8
-      });
+  // One fixed overlay layer that never affects page layout.
+  const overlayLayer = document.createElement("div");
+  overlayLayer.id = "nexa-overlay-layer";
+  overlayLayer.style.cssText =
+    "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+  const mountTarget = document.body || document.documentElement;
+  if (!mountTarget) return;
+
+  function createFloatingButton(onClick) {
+    const btn = document.createElement("button");
+    btn.textContent = "Nexa";
+    btn.title = "Download this video with NexaDownloader";
+    btn.style.cssText =
+      "position:fixed;pointer-events:auto;background:#0078d4;color:#fff;border:none;" +
+      "border-radius:6px;padding:6px 10px;font-size:12px;font-weight:600;" +
+      "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.3);white-space:nowrap;line-height:1;";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClick();
     });
-    btn.title = "Download this file with NexaDownloader";
-    btn.style.position = "static";
-    btn.style.marginLeft = "6px";
-    btn.style.padding = "2px 6px";
-    btn.style.fontSize = "11px";
-    btn.style.verticalAlign = "middle";
-    a.insertAdjacentElement("afterend", btn);
+    return btn;
   }
 
-  function scan() {
-    document.querySelectorAll("video").forEach(attach);
-    document.querySelectorAll("a[href]").forEach(attachLinkButton);
-    // Also hook into common players that inject their own video tags dynamically.
+  const videoButtons = new Map(); // HTMLVideoElement -> HTMLButtonElement
+  let rafScheduled = false;
+
+  function positionButtons() {
+    rafScheduled = false;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    document.querySelectorAll("video").forEach((video) => {
+      const rect = video.getBoundingClientRect();
+      const visible =
+        rect.width >= 160 &&
+        rect.height >= 90 &&
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < vh &&
+        rect.left < vw;
+
+      let btn = videoButtons.get(video);
+      if (!visible) {
+        if (btn) btn.style.display = "none";
+        return;
+      }
+      if (!btn) {
+        btn = createFloatingButton(() => {
+          const src = video.currentSrc || video.src || "";
+          // Blob/MSE sources (YouTube etc.) are not direct files: hand the
+          // page URL to the app so yt-dlp can resolve the real formats.
+          const url = /^https?:/i.test(src) ? src : pageUrl();
+          send(url);
+        });
+        overlayLayer.appendChild(btn);
+        videoButtons.set(video, btn);
+      }
+      btn.style.display = "block";
+      const bw = btn.offsetWidth || 64;
+      btn.style.top = Math.max(rect.top + 8, 8) + "px";
+      btn.style.left = Math.max(rect.left + rect.width - bw - 8, 8) + "px";
+    });
   }
 
-  scan();
-  setInterval(scan, POLL_MS);
-  new MutationObserver(scan).observe(document.documentElement, {
-    childList: true,
-    subtree: true
-  });
+  function schedulePosition() {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(positionButtons);
+  }
+
+  // Remove buttons for videos that were removed from the page (SPA navigation).
+  function cleanup() {
+    for (const [video, btn] of videoButtons) {
+      if (!video.isConnected) {
+        btn.remove();
+        videoButtons.delete(video);
+      }
+    }
+    schedulePosition();
+  }
+
+  // Detect downloadable file links lazily on hover — no full-page <a> scans.
+  document.addEventListener(
+    "mouseover",
+    (e) => {
+      const target = e.target;
+      if (!target || !(target instanceof Element)) return;
+      const a = target.closest("a[href]");
+      if (!a || a.dataset.nexaLinkBtn) return;
+
+      let pathname;
+      try {
+        const u = new URL(a.href, location.href);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return;
+        pathname = decodeURIComponent(u.pathname);
+      } catch (_) {
+        return;
+      }
+      if (!FILE_EXT_RE.test(pathname)) return;
+
+      a.dataset.nexaLinkBtn = "1";
+      const btn = document.createElement("button");
+      btn.textContent = "Nexa";
+      btn.title = "Download this file with NexaDownloader";
+      btn.style.cssText =
+        "background:#0078d4;color:#fff;border:none;border-radius:4px;" +
+        "padding:2px 6px;font-size:11px;font-weight:600;cursor:pointer;" +
+        "margin-left:6px;vertical-align:middle;white-space:nowrap;";
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        send(a.href);
+      });
+      a.insertAdjacentElement("afterend", btn);
+    },
+    { passive: true }
+  );
+
+  // Throttled listeners; cheap on any site.
+  window.addEventListener("scroll", schedulePosition, { passive: true, capture: true });
+  window.addEventListener("resize", schedulePosition, { passive: true });
+  window.addEventListener("pointerover", schedulePosition, { passive: true });
+
+  mountTarget.appendChild(overlayLayer);
+
+  // Light periodic sync (also catches dynamically inserted players/SPA nav).
+  schedulePosition();
+  setInterval(cleanup, 2000);
 })();
