@@ -17,17 +17,56 @@
     try { return location.href; } catch (_) { return ""; }
   }
 
+  function showToast(text, isError) {
+    let toast = document.getElementById("nexa-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "nexa-toast";
+      toast.style.cssText =
+        "position:fixed;right:16px;bottom:16px;z-index:2147483647;" +
+        "padding:10px 14px;border-radius:8px;color:#fff;font-size:13px;" +
+        "font-family:-apple-system,BlinkMacSystemFont,sans-serif;" +
+        "box-shadow:0 4px 16px rgba(0,0,0,0.35);max-width:420px;" +
+        "transition:opacity .25s ease;pointer-events:none;";
+      (document.body || document.documentElement).appendChild(toast);
+    }
+    toast.textContent = text;
+    toast.style.background = isError ? "#b91c1c" : "#166534";
+    toast.style.opacity = "1";
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => {
+      toast.style.opacity = "0";
+    }, 4000);
+  }
+
   function send(url) {
     try {
-      chrome.runtime.sendMessage({
-        action: "download",
-        url: url,
-        referrer: pageUrl(),
-        title: document.title,
-        segments: 8
-      });
-    } catch (_) {
-      // Extension context can be invalidated after reload; ignore silently.
+      chrome.runtime.sendMessage(
+        {
+          action: "download",
+          url: url,
+          referrer: pageUrl(),
+          title: document.title,
+          segments: 8
+        },
+        (response) => {
+          const runtimeError = chrome.runtime.lastError;
+          if (runtimeError) {
+            showToast("NexaDownloader: " + runtimeError.message, true);
+            return;
+          }
+          if (response && response.ok) {
+            showToast("Sent to NexaDownloader");
+          } else {
+            showToast(
+              "NexaDownloader: " + ((response && response.message) || "no response"),
+              true
+            );
+          }
+        }
+      );
+    } catch (e) {
+      showToast("NexaDownloader: " + (e && e.message ? e.message : String(e)), true);
     }
   }
 

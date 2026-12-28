@@ -1,34 +1,48 @@
 // background.js
-// Receives download requests from the content script and forwards them to the
+// Receives download requests from content scripts and forwards them to the
 // NexaDownloader native messaging host, which launches the Mac app via
 // nexadownload://download?url=...
+//
+// Errors are always reported back to the content script so the page can show
+// a toast explaining what went wrong (host not registered, app not installed,
+// extension ID mismatch, etc.).
 
 const HOST = "com.nexadownloader.host";
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.action !== "download") return;
+  if (!msg || msg.action !== "download") return;
+
+  let responded = false;
+  function finish(ok, message) {
+    if (responded) return;
+    responded = true;
+    sendResponse({ ok: ok, message: message });
+  }
 
   try {
     const port = chrome.nativeMessaging.connect(HOST);
-    let responded = false;
 
     port.onMessage.addListener((resp) => {
-      if (responded) return;
-      responded = true;
-      sendResponse({ ok: resp.ok, message: resp.message });
-      port.disconnect();
+      finish(
+        !!(resp && resp.ok),
+        (resp && resp.message) || "Sent to NexaDownloader"
+      );
+      try { port.disconnect(); } catch (_) {}
     });
 
     port.onDisconnect.addListener(() => {
-      if (!responded) {
-        responded = true;
-        sendResponse({ ok: false, message: "Native host disconnected" });
-      }
+      const err = chrome.runtime.lastError;
+      finish(
+        false,
+        err
+          ? err.message || "Native host disconnected"
+          : "Native host disconnected without a response"
+      );
     });
 
     port.postMessage(msg);
   } catch (e) {
-    sendResponse({ ok: false, message: e.message });
+    finish(false, e && e.message ? e.message : String(e));
   }
 
   return true; // keep the message channel open for the async response
