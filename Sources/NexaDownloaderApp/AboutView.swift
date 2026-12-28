@@ -64,8 +64,9 @@ struct AboutView: View {
             .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             .padding(.top, 12)
 
-            logo("CompanyLogo", "jpg", label: "NexaSecure AI logo")
-                .frame(width: 180, height: 90)
+            // Dark lettering on white, so it keeps its own light panel here.
+            logo("CompanyLogo", "png", label: "NexaSecure AI logo")
+                .frame(width: 194, height: 91)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .padding(.top, 16)
             Text("© 2026 NexaSecure Cloud and AI Inc.\nFree and open source under the MIT License.\nNot affiliated with Internet Download Manager.")
