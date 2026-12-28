@@ -39,6 +39,16 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 
 ## Build & Install
 
+### Quick start (macOS)
+
+```bash
+git clone https://github.com/atifrather001/NexaDownloader.git
+cd NexaDownloader
+bash bootstrap.sh
+```
+
+`bootstrap.sh` checks for Xcode Command Line Tools, installs `yt-dlp` + `ffmpeg` via Homebrew when available, builds the app, installs it to `/Applications`, registers the native-messaging host, and opens the extension folder + `chrome://extensions`. After loading the extension on the first run, run `bash bootstrap.sh` once more so it can auto-detect the extension ID.
+
 ### 1. Clone this repository on your Mac Studio or MacBook Pro
 
 ```bash
