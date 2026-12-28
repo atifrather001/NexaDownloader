@@ -1,0 +1,15 @@
+# Build output
+.build/
+.swiftpm/
+NexaDownloader.app/
+*.xcodeproj/xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Misc
+*.log
+.nexasegments/

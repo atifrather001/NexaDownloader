@@ -1,0 +1,137 @@
+import SwiftUI
+
+struct DownloadListView: View {
+    @ObservedObject var manager: DownloadManager
+
+    var body: some View {
+        List {
+            ForEach(manager.filteredItems) { item in
+                DownloadRowView(item: item, manager: manager)
+            }
+        }
+        .listStyle(.inset(alternatesRowBackgrounds: true))
+        .overlay {
+            if manager.filteredItems.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 56))
+                        .foregroundStyle(.secondary)
+                    Text(manager.items.isEmpty ? "No downloads yet."
+                                                   : "No downloads match the current filter.")
+                        .foregroundStyle(.secondary)
+                    if manager.items.isEmpty {
+                        Text("Use the + button or send a link from your browser.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct DownloadRowView: View {
+    @ObservedObject var item: DownloadItem
+    @ObservedObject var manager: DownloadManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                // Icon
+                Image(systemName: item.iconName)
+                    .font(.system(size: 34))
+                    .foregroundStyle(item.statusColor)
+                    .frame(width: 44)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(item.displayName)
+                            .font(.headline)
+                            .lineLimit(2)
+                        Spacer()
+                        Text(item.statusLabel)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(item.statusColor.opacity(0.12), in: Capsule())
+                    }
+                    Text(item.url.lastPathComponent.isEmpty ? item.url.absoluteString : item.url.lastPathComponent)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(item.formattedSize)
+                        .font(.subheadline)
+                        .monospacedDigit()
+                    if item.totalBytes > 0 {
+                        Text(item.formattedSpeed)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            }
+
+            // Progress bar
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.gray.opacity(0.25))
+                        .frame(height: 8)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(item.statusColor)
+                        .frame(width: CGFloat(item.progress) * geo.size.width, height: 8)
+                }
+            }
+            .frame(height: 8)
+
+            // Controls
+            HStack(spacing: 8) {
+                Button(item.isPausable ? "Pause" : "Resume") {
+                    item.isPausable ? manager.pause(item) : manager.resume(item)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!item.isControllable)
+
+                Button("Cancel") {
+                    manager.cancel(item)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!item.isControllable)
+
+                Button("Open in Finder") {
+                    manager.revealInFinder(item)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!item.isComplete)
+
+                Spacer()
+
+                if item.isComplete {
+                    Button("Open") {
+                        manager.openFile(item)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .contextMenu {
+            Button(item.isPausable ? "Pause" : "Resume") {
+                item.isPausable ? manager.pause(item) : manager.resume(item)
+            }
+            Button("Cancel") { manager.cancel(item) }
+            Divider()
+            Button("Reveal in Finder") { manager.revealInFinder(item) }
+            Button("Copy URL") {
+                NSPasteboard.general.setString(item.url.absoluteString, forType: .string)
+            }
+            Divider()
+            Button("Remove from list") { manager.remove(item) }
+        }
+    }
+}
