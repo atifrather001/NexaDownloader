@@ -89,14 +89,20 @@ To skip codesigning (local testing only):
 
 ### 5. Wire the extension to the native host
 
-After the extension is loaded, re-run install with the extension ID so the native host
-trusts only your extension:
+After the extension is loaded, re-run install so the native host trusts only your
+extension. The script auto-detects the extension ID from your Chrome/Edge profile:
+
+```bash
+./install.sh
+```
+
+If auto-detection fails, pass the ID shown on `chrome://extensions` explicitly:
 
 ```bash
 ./install.sh --fix-origin <EXTENSION_ID>
 ```
 
-Then reload the extension in the browser.
+Then fully quit Chrome (⌘Q), reopen it, and reload the extension.
 
 ## How it works
 
