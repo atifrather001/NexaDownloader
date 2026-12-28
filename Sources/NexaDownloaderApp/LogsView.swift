@@ -84,9 +84,9 @@ struct LogActions: View {
     var body: some View {
         Group {
             Button("Export CSV…", systemImage: "square.and.arrow.up", action: export)
-                .help("Save the whole log as a CSV file")
+                .help("Export CSV: save the whole log as a CSV file")
             Button("Clear Logs…", systemImage: "trash") { confirmClear = true }
-                .help("Empty the log. Downloaded files are kept.")
+                .help("Clear Logs: empty the log. Downloaded files are kept.")
         }
         .disabled(log.entries.isEmpty)
         .confirmationDialog("Clear the whole log?", isPresented: $confirmClear) {
