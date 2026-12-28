@@ -7,6 +7,7 @@ struct AddDownloadView: View {
     @State private var url = ""
     @State private var savePath = ""
     @State private var segments = 8
+    @State private var startAt: Date?
     @State private var errorMessage = ""
 
     var body: some View {
@@ -16,7 +17,7 @@ struct AddDownloadView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("URL").font(.caption).bold().foregroundStyle(.secondary)
-                TextField("https://example.com/file.zip", text: $url)
+                TextField("A file, video, YouTube playlist or channel", text: $url)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
             }
@@ -45,6 +46,8 @@ struct AddDownloadView: View {
                 }
             }
 
+            StartTimeControl(startAt: $startAt)
+
             if !errorMessage.isEmpty {
                 Text(errorMessage)
                     .foregroundStyle(.red)
@@ -54,7 +57,7 @@ struct AddDownloadView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button("Start Download") {
+                Button(startAt == nil ? "Start Download" : "Schedule Download") {
                     addDownload()
                 }
                 .buttonStyle(.borderedProminent)
@@ -78,6 +81,6 @@ struct AddDownloadView: View {
         let path = (savePath as NSString).expandingTildeInPath
         let folder = path.isEmpty ? manager.defaultDownloadsFolder : URL(fileURLWithPath: path, isDirectory: true)
         manager.sheet = nil // replaced by the format picker if this is a video page
-        manager.add(url: link, folder: folder, segmentCount: segments)
+        manager.add(url: link, folder: folder, segmentCount: segments, startAt: startAt)
     }
 }

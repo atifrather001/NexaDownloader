@@ -11,7 +11,7 @@ final class SafariBridge {
 
     private let queue = DispatchQueue(label: "com.nexadownloader.safari")
     private var port: CFMessagePort?
-    /// Format lists being read, by the token of the menu that asked. nil until ready.
+    /// Formats and playlists being read, by the token of the menu that asked. nil until ready.
     private var formats: [String: Message?] = [:]
 
     func start() {
@@ -26,7 +26,7 @@ final class SafariBridge {
 
     /// Runs on `queue`, one request at a time, so nothing here may take long.
     private func respond(to request: Message) -> Message {
-        guard request["action"] as? String == "formats", let token = request["token"] as? String else {
+        guard ["formats", "list"].contains(request["action"] as? String), let token = request["token"] as? String else {
             return answer(request)
         }
         guard let known = formats[token] else {

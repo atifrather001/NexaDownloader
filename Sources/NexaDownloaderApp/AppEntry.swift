@@ -6,6 +6,7 @@ enum Main {
     static func main() {
         let arguments = CommandLine.arguments
         if arguments.count == 3, arguments[1] == "--formats" { FormatsCommand.run(arguments[2]) }
+        if arguments.count == 3, arguments[1] == "--playlist" { PlaylistCommand.run(arguments[2]) }
         NexaDownloaderApp.main()
     }
 }
@@ -25,13 +26,13 @@ struct NexaDownloaderApp: App {
         Window("NexaDownloader", id: "main") {
             ContentView()
         }
-        .defaultSize(width: 1100, height: 700)
+        .defaultSize(width: 1200, height: 700)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About NexaDownloader") { show(.about) }
                 Button("Check for Updates…") {
-                    show(.about)
-                    Updater.shared.check()
+                    openWindow(id: "main")
+                    Updater.shared.checkInAbout()
                 }
             }
             CommandGroup(replacing: .appSettings) {

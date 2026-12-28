@@ -31,12 +31,24 @@ chrome.runtime.onConnect.addListener((page) => {
     });
     page.disconnect();
   });
-  page.onDisconnect.addListener(() => native.disconnect());
+  page.onDisconnect.addListener(() => {
+    native.disconnect();
+    useUpdatedFiles();
+  });
 
   page.onMessage.addListener((request) => {
     native.postMessage(prepare(request, page.sender.tab));
   });
 });
+
+// Chrome keeps running the version it loaded, also after an update of the app has
+// replaced the files. Compare with the files, and load them once they are newer.
+async function useUpdatedFiles() {
+  try {
+    const file = await (await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
+    if (file.version !== chrome.runtime.getManifest().version) chrome.runtime.reload();
+  } catch (_) {} // in the middle of being replaced: next time
+}
 
 // Safari has no native host process: each request goes to the extension part of
 // NexaDownloader.app and gets one answer.

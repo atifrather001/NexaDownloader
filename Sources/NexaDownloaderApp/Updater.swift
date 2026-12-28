@@ -83,6 +83,12 @@ final class Updater: ObservableObject {
         }
     }
 
+    /// Checks at once, and opens the About screen, which shows how it is going.
+    func checkInAbout() {
+        DownloadManager.shared.sheet = .about
+        check()
+    }
+
     func check() {
         switch state {
         case .checking, .downloading, .ready, .installing: return

@@ -38,6 +38,17 @@
     return (here || streams[streams.length - 1] || {}).url;
   }
 
+  // The page as a playlist or channel, if it is one on YouTube. The app decides
+  // the same way (Playlists.swift). "RD" lists are endless mixes.
+  function playlistPage() {
+    if (window !== window.top || !/(^|\.)youtube\.com$/.test(location.hostname)) return null;
+    const list = new URLSearchParams(location.search).get("list");
+    const hasList = list && (!list.startsWith("RD") || list.startsWith("RDCLAK"));
+    if (hasList && location.pathname === "/playlist") return "playlist";
+    if (hasList && location.pathname === "/watch") return "video";
+    return /^\/(@[^/]+|(channel|c|user)\/[^/]+)/.test(location.pathname) ? "channel" : null;
+  }
+
   // ---- The menu under a Nexa button -------------------------------------
 
   const MENU_CSS = `
@@ -58,8 +69,13 @@
     .label { font-weight: 600; }
     .detail { flex: 1; opacity: .7; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .size { font-size: 12px; font-variant-numeric: tabular-nums; }
-    .foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #e3e6e9; }
+    .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #e3e6e9; }
     select { flex: 1; min-width: 0; font: inherit; color: inherit; background: #fff; border: 1px solid #c8ccd1; border-radius: 4px; padding: 2px; }
+    .foot span { flex: none; }
+    .foot input { flex: 1 0 100%; box-sizing: border-box; font: inherit; font-size: 12px; color: inherit; background: none; border: 1px solid #c8ccd1; border-radius: 4px; padding: 2px; }
+    .foot .wide { flex: 1; }
+    .note { padding: 8px 12px; font-size: 12px; opacity: .75; border-top: 1px solid #e3e6e9; }
+    .warn { opacity: 1; color: #9a5b00; }
     .body { padding: 12px; overflow-y: auto; overflow-wrap: anywhere; }
     .error { color: #b3261e; }
     .track { height: 6px; margin: 8px 0; border-radius: 3px; overflow: hidden; background: #e3e6e9; }
@@ -70,9 +86,11 @@
     .action { padding: 4px 10px; border: 1px solid #c8ccd1; border-radius: 5px; }
     .action:hover { background: #eef1f4; }
     @media (prefers-color-scheme: dark) {
-      .menu { background: #26282b; color: #eceef0; border-color: #4a4e53; }
+      .menu { color-scheme: dark; background: #26282b; color: #eceef0; border-color: #4a4e53; }
       .head, .foot { border-color: #3a3d41; }
-      select { background: #323539; border-color: #4a4e53; }
+      .note { border-color: #3a3d41; }
+      .warn { color: #ffb74d; }
+      select, .foot input { background: #323539; border-color: #4a4e53; }
       .close:hover, .action:hover { background: #3a3d41; }
       .action { border-color: #5a5f65; }
       .track { background: #45494e; }
@@ -97,13 +115,50 @@
     return bytes.toFixed(bytes < 10 && i > 1 ? 1 : 0) + " " + units[i];
   }
 
+  function selector(name, options) {
+    const select = el("select");
+    select.setAttribute("aria-label", name);
+    for (const o of options) select.append(new Option(o.label, o.id));
+    const row = el("div", "foot");
+    row.append(el("span", "", name), select);
+    return { row, select };
+  }
+
+  // Now, or at a set time. value() is in seconds since 1970, or undefined for now.
+  function startSelector() {
+    const { row, select } = selector("Start", [{ id: "", label: "Now" }, { id: "at", label: "At a set time" }]);
+    const time = el("input");
+    time.type = "datetime-local";
+    time.setAttribute("aria-label", "Start time");
+    const next = new Date();
+    if (next.getHours() >= 2) next.setDate(next.getDate() + 1);
+    next.setHours(2, 0, 0, 0);
+    const two = (n) => String(n).padStart(2, "0");
+    time.value = `${next.getFullYear()}-${two(next.getMonth() + 1)}-${two(next.getDate())}T02:00`;
+    select.addEventListener("change", () => {
+      if (select.value) row.append(time); else time.remove();
+    });
+    return { row, value: () => {
+      const seconds = Math.floor(new Date(time.value).getTime() / 1000);
+      return select.value && seconds * 1000 > Date.now() ? seconds : undefined;
+    } };
+  }
+
+  function startText(seconds) {
+    const date = new Date(seconds * 1000);
+    const day = date.toDateString() === new Date().toDateString() ? "today"
+      : date.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    return `Starts ${day} at ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}. ` +
+      "Keep NexaDownloader open and the Mac awake.";
+  }
+
   // Safari stops the background script while a menu is open, so there every
   // request is a message of its own instead of part of one connection.
   const SAFARI = chrome.runtime.getURL("").startsWith("safari-web-extension:");
 
   async function requestInSafari(message, isClosed) {
     // Reading the formats takes a while: ask again until they are ready.
-    if (message.action === "formats") message = { ...message, token: Date.now() + "-" + Math.random() };
+    if (message.action === "formats" || message.action === "list") message = { ...message, token: Date.now() + "-" + Math.random() };
     while (!isClosed()) {
       const response = await chrome.runtime.sendMessage(message);
       if (!response) return { ok: false, message: "NexaDownloader did not answer. Try again." };
@@ -181,7 +236,7 @@
       const below = window.innerHeight - a.bottom - 12;
       const above = a.top - 12;
       const up = below < 200 && above > below;
-      this.box.style.maxHeight = Math.max(Math.min(up ? above : below, 420), 100) + "px";
+      this.box.style.maxHeight = Math.max(Math.min(up ? above : below, 460), 100) + "px";
       this.box.style.left = Math.max(Math.min(a.right, window.innerWidth - 8) - 290, 8) + "px";
       this.box.style.top = up ? "auto" : a.bottom + 4 + "px";
       this.box.style.bottom = up ? window.innerHeight - a.top + 4 + "px" : "auto";
@@ -204,18 +259,73 @@
       this.show("NexaDownloader", el("div", "body error", message));
     }
 
-    async chooseFormat(page) {
-      const body = el("div", "body wait", "Finding available qualities…");
+    showWaiting(text, ...more) {
+      const body = el("div", "body wait", text);
       const track = el("div", "track");
       track.appendChild(el("div", "bar"));
-      body.appendChild(track);
+      body.append(track, ...more);
       this.show(document.title || "Video", body);
+    }
+
+    playlistButton() {
+      const row = el("div", "foot");
+      const button = el("button", "action wide", "Whole playlist…");
+      button.addEventListener("click", () => {
+        this.close(); // also stops reading this video's formats
+        new Menu(this.anchor).choosePlaylist();
+      });
+      row.append(button);
+      return row;
+    }
+
+    // Every video of the playlist or channel, up to the chosen quality.
+    async choosePlaylist() {
+      this.showWaiting("Reading the list of videos… A large channel can take a minute or two.");
+      const info = await this.request({ action: "list", url: pageUrl() });
+      if (this.closed) return;
+      if (!info.ok) return this.showError(info.message);
+
+      const parts = [], start = startSelector();
+      let section = null;
+      if (info.sections.length > 1) {
+        section = selector("Videos", info.sections);
+        parts.push(section.row);
+      } else {
+        parts.push(el("div", "foot", info.sections[0].label));
+      }
+      const list = el("div", "list");
+      for (const quality of info.qualities) {
+        const row = el("button", "row");
+        row.append(el("span", "label", quality.label));
+        row.addEventListener("click", async () => {
+          const startAt = start.value();
+          this.showWaiting("Adding the videos…");
+          const added = await this.request({
+            action: "playlist", list: info.list, quality: quality.id, startAt,
+            section: (section && section.select.value) || undefined
+          });
+          if (this.closed) return;
+          if (!added.ok) return this.showError(added.message);
+          this.show(info.title, el("div", "body", startAt ? startText(startAt)
+            : "Added to NexaDownloader. The videos download one after the other, in a folder named after this list."));
+        });
+        list.appendChild(row);
+      }
+      parts.push(start.row, list, el("div", "note", info.pace));
+      if (info.warning) parts.push(el("div", "note warn", info.warning));
+      this.show(info.title, ...parts);
+    }
+
+    async chooseFormat(page) {
+      this.showWaiting("Finding available qualities…");
+      if (playlistPage() === "video") this.box.append(this.playlistButton());
 
       const info = await this.request({ action: "formats", ...page });
       if (this.closed) return;
       if (!info.ok) return this.showError(info.message);
 
       const list = el("div", "list");
+      const start = startSelector();
       const subtitles = el("select");
       for (const option of info.options) {
         const row = el("button", "row");
@@ -224,7 +334,7 @@
         row.addEventListener("click", () => this.download({
           url: info.url, referrer: info.referrer, title: info.title, fixedTitle: info.fixedTitle,
           format: option.format, suffix: option.suffix, hasVideo: option.hasVideo, size: option.size,
-          subtitle: subtitles.value || undefined
+          subtitle: subtitles.value || undefined, startAt: start.value()
         }, info.title));
         list.appendChild(row);
       }
@@ -237,6 +347,8 @@
         foot.append(el("span", "", "Subtitles"), subtitles);
         parts.push(foot);
       }
+      parts.push(start.row);
+      if (playlistPage() === "video") parts.push(this.playlistButton());
       this.show(info.title, ...parts);
     }
 
@@ -275,6 +387,10 @@
         if (s.status === "failed") return this.showError(s.error || "The download failed.");
         if (s.status === "unknown" && ++missing > 20) {
           return this.showError("NexaDownloader did not start the download. Open the app and try again.");
+        }
+        if (s.status === "scheduled") {
+          this.busy = false;
+          return this.show(name, el("div", "body", startText(message.startAt)));
         }
         if (s.status === "completed") {
           this.busy = false;
@@ -348,6 +464,28 @@
     "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
   const mountTarget = document.body || document.documentElement;
   if (!mountTarget) return;
+
+  // Playlist and channel pages have no video to put a button on.
+  let listButton = null;
+  function updateListButton() {
+    const page = playlistPage();
+    const label = page === "playlist" ? "Nexa · Playlist" : page === "channel" ? "Nexa · Channel" : null;
+    if (!label || document.fullscreenElement) {
+      if (listButton) listButton.remove();
+      listButton = null;
+      return;
+    }
+    if (!listButton) {
+      listButton = createFloatingButton(() => toggleMenu(listButton, () => new Menu(listButton).choosePlaylist()));
+      listButton.style.top = "68px";
+      listButton.style.right = "24px";
+      overlayLayer.appendChild(listButton);
+    }
+    if (listButton.textContent !== label) {
+      listButton.textContent = label;
+      listButton.title = "Download this " + page + " with NexaDownloader";
+    }
+  }
 
   function createFloatingButton(onClick) {
     const btn = document.createElement("button");
@@ -430,6 +568,7 @@
   // Remove buttons for videos that were removed from the page (SPA navigation).
   function cleanup() {
     videos = collectVideos(document, []);
+    updateListButton();
     for (const [video, btn] of videoButtons) {
       if (!video.isConnected) {
         btn.remove();

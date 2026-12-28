@@ -39,14 +39,19 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
 
                 // About, then Settings all the way to the right.
-                iconButton("info.circle.fill", "About NexaDownloader") { manager.sheet = .about }
-                iconButton("gearshape.fill", "Settings") { manager.sheet = .settings }
+                HStack(spacing: 3) {
+                    iconButton("arrow.triangle.2.circlepath", "Check for Updates") { Updater.shared.checkInAbout() }
+                    iconButton("info.circle.fill", "About NexaDownloader") { manager.sheet = .about }
+                    iconButton("gearshape.fill", "Settings") { manager.sheet = .settings }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(Material.regular)
 
             Divider()
+
+            NoticesView(manager: manager)
 
             if manager.filter == .logs {
                 LogsView(log: manager.log)
@@ -69,6 +74,8 @@ struct ContentView: View {
             case .formats(let request):
                 // A new identity per link: otherwise SwiftUI keeps showing the previous video's formats.
                 FormatPickerView(request: request).id(request.id)
+            case .playlist(let request): PlaylistView(request: request).id(request.id)
+            case .schedule(let item): ScheduleView(item: item)
             }
         }
     }
@@ -94,8 +101,9 @@ struct ContentView: View {
     }
 
     private var clearAllMessage: String {
-        clearAllWarning(resumable: clearing.filter { !$0.isComplete && !$0.isCancelled }.count,
-                        running: manager.items.filter { $0.isActive }.count)
+        let waiting = clearing.filter { $0.isScheduled || $0.isActive }.count
+        return clearAllWarning(resumable: clearing.filter { !$0.isComplete && !$0.isCancelled }.count - waiting,
+                               waiting: waiting, running: manager.items.filter(manager.isRunning).count)
     }
 
     private func iconButton(_ icon: String, _ name: String, action: @escaping () -> Void) -> some View {
@@ -111,8 +119,12 @@ struct ContentView: View {
     }
 }
 
-func clearAllWarning(resumable: Int, running: Int) -> String {
+func clearAllWarning(resumable: Int, waiting: Int, running: Int) -> String {
     var lines: [String] = []
+    if waiting > 0 {
+        lines.append(waiting == 1 ? "1 waiting or scheduled download will not start."
+                                  : "\(waiting) waiting or scheduled downloads will not start.")
+    }
     if resumable > 0 {
         lines.append(resumable == 1 ? "1 unfinished download will lose its progress and can't be resumed."
                                     : "\(resumable) unfinished downloads will lose their progress and can't be resumed.")

@@ -23,7 +23,11 @@ final class DownloadItem: ObservableObject, Identifiable {
     var segmentCount: Int
     /// Set for streaming-site downloads, which yt-dlp performs.
     var ytDlpJob: YtDlpJob?
+    /// Set for videos of a playlist, which take turns instead of all running at once.
+    var playlist: PlaylistMembership?
 
+    /// When a scheduled download starts.
+    @Published var startAt: Date?
     @Published var filename: String
     @Published var destinationURL: URL?
     @Published var totalBytes: Int64 = 0
@@ -38,7 +42,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     var validator: String?
 
     enum Status: String, Codable {
-        case queued, resolving, downloading, paused, merging, completed, failed
+        case scheduled, queued, resolving, downloading, paused, merging, completed, failed
     }
 
     init(id: UUID = UUID(), url: URL, folder: URL, segmentCount: Int, createdAt: Date = Date()) {
@@ -60,8 +64,10 @@ final class DownloadItem: ObservableObject, Identifiable {
     var isFailed: Bool { status == .failed }
     var isActive: Bool { [.queued, .resolving, .downloading, .merging].contains(status) }
     var isPausable: Bool { isActive }
-    var isControllable: Bool { isActive || status == .paused }
-    var canResume: Bool { status == .paused || status == .failed }
+    var isScheduled: Bool { status == .scheduled }
+    var isControllable: Bool { isActive || status == .paused || isScheduled }
+    /// Can be started by hand: a scheduled download starts now instead.
+    var canResume: Bool { status == .paused || status == .failed || isScheduled }
     /// Cancelling deletes what was downloaded, so there is nothing to resume from.
     var isCancelled: Bool { isFailed && error == Self.cancelled }
     static let cancelled = "Cancelled"
@@ -82,6 +88,7 @@ final class DownloadItem: ObservableObject, Identifiable {
         case .failed: return "exclamationmark.circle.fill"
         case .paused: return "pause.circle.fill"
         case .queued: return "clock"
+        case .scheduled: return "calendar.badge.clock"
         case .resolving: return "magnifyingglass"
         case .merging: return "arrow.triangle.merge"
         case .downloading: return "arrow.down.circle"
@@ -94,6 +101,7 @@ final class DownloadItem: ObservableObject, Identifiable {
         case .failed: return .red
         case .paused: return .orange
         case .queued: return .secondary
+        case .scheduled: return .purple
         case .resolving, .merging: return .blue
         case .downloading: return .teal
         }
@@ -103,8 +111,9 @@ final class DownloadItem: ObservableObject, Identifiable {
         switch status {
         case .completed: return "Completed"
         case .failed: return isCancelled ? Self.cancelled : error.map { "Failed: \($0)" } ?? "Failed"
-        case .paused: return "Paused"
-        case .queued: return "Queued"
+        case .paused: return error.map { "Paused: \($0)" } ?? "Paused"
+        case .queued: return playlist == nil ? "Queued" : "Waiting for its turn"
+        case .scheduled: return startAt.map { "Starts \(Schedule.text($0))" } ?? "Scheduled"
         case .resolving: return "Connecting…"
         case .merging: return "Finishing…"
         case .downloading: return totalBytes > 0 ? "\(Int(progress * 100))%" : "Downloading…"
@@ -118,7 +127,8 @@ final class DownloadItem: ObservableObject, Identifiable {
                        filename: filename, destinationURL: destinationURL,
                        totalBytes: totalBytes, downloadedBytes: downloadedBytes,
                        status: status, error: error,
-                       segments: segments, partURL: partURL, validator: validator)
+                       segments: segments, partURL: partURL, validator: validator,
+                       playlist: playlist, startAt: startAt)
     }
 
     convenience init(record r: DownloadRecord) {
@@ -135,6 +145,8 @@ final class DownloadItem: ObservableObject, Identifiable {
         segments = r.segments
         partURL = r.partURL
         validator = r.validator
+        playlist = r.playlist
+        startAt = r.startAt
     }
 }
 
@@ -156,6 +168,9 @@ struct DownloadRecord: Codable {
     let segments: [Segment]
     let partURL: URL?
     let validator: String?
+    // Since 1.5; missing in older lists.
+    let playlist: PlaylistMembership?
+    let startAt: Date?
 }
 
 // MARK: - Transfers
@@ -165,7 +180,8 @@ enum TransferEvent {
     case progress(downloaded: Int64, total: Int64, segments: [Segment])
     case finishing
     case finished(URL)
-    case failed(String)
+    /// `affectsAll`: other downloads from this site would fail in the same way right now.
+    case failed(String, affectsAll: Bool = false)
     /// The link led to a web page instead of a file.
     case webPage
 }
@@ -243,6 +259,14 @@ final class Preferences {
         get { let v = ud.integer(forKey: "maxSpeedKBps"); return v <= 0 ? nil : v }
         set { ud.set(newValue ?? 0, forKey: "maxSpeedKBps") }
     }
+    var missedSchedule: Schedule.Missed {
+        get { ud.string(forKey: "missedSchedule").flatMap(Schedule.Missed.init) ?? .start }
+        set { ud.set(newValue.rawValue, forKey: "missedSchedule") }
+    }
+    var keepAwakeForSchedule: Bool {
+        get { ud.object(forKey: "keepAwakeForSchedule") as? Bool ?? true }
+        set { ud.set(newValue, forKey: "keepAwakeForSchedule") }
+    }
     private init() {}
 }
 
@@ -255,6 +279,7 @@ struct FormatRequest: Equatable {
     var title: String?
     /// The stream the page was playing, used when yt-dlp can't handle the page.
     var media: URL?
+    var startAt: Date?
 }
 
 /// The one sheet the main window can show. A single source of truth, so a link
@@ -262,6 +287,10 @@ struct FormatRequest: Equatable {
 enum ActiveSheet: Identifiable, Equatable {
     case add, settings, about
     case formats(FormatRequest)
+    case playlist(PlaylistRequest)
+    case schedule(DownloadItem)
+
+    static func == (a: ActiveSheet, b: ActiveSheet) -> Bool { a.id == b.id }
 
     var id: String {
         switch self {
@@ -269,6 +298,8 @@ enum ActiveSheet: Identifiable, Equatable {
         case .settings: return "settings"
         case .about: return "about"
         case .formats(let r): return r.id.uuidString
+        case .playlist(let r): return r.id.uuidString
+        case .schedule(let item): return "schedule-\(item.id)"
         }
     }
 }
@@ -280,6 +311,7 @@ final class DownloadManager: ObservableObject {
     @Published var items: [DownloadItem] = []
     @Published var filter: DownloadFilter = .all
     @Published var sheet: ActiveSheet?
+    @Published private(set) var notices: [Notice] = []
 
     var filteredItems: [DownloadItem] {
         switch filter {
@@ -316,7 +348,7 @@ final class DownloadManager: ObservableObject {
     }
 
     /// Every finished download, kept when the list is cleared.
-    private(set) lazy var log = DownloadLog(fileURL: supportFolder.appendingPathComponent("log.json"),
+    private(set) lazy var log = DownloadLog(fileURL: Self.supportFolder.appendingPathComponent("log.json"),
                                             saveQueue: saveQueue, existing: items)
 
     /// Downloads that must not open the format picker if they turn out to be a web page:
@@ -326,6 +358,12 @@ final class DownloadManager: ObservableObject {
     private let saveQueue = DispatchQueue(label: "com.nexadownloader.save")
     private var ticker: Timer?
     private var lastBytes: [UUID: Int64] = [:]
+    private var ticks = 0
+    private var saveIsPending = false
+    /// Videos of playlists: no next one starts before this, and how many failed in a row.
+    private var nextTurn = Date.distantPast
+    private var failuresInARow = 0
+    private var activity: (token: NSObjectProtocol, options: ProcessInfo.ActivityOptions)?
 
     private init() {
         RateLimiter.shared.setLimit(kbps: Preferences.shared.maxSpeedKBps)
@@ -338,19 +376,21 @@ final class DownloadManager: ObservableObject {
 
     /// Continue whatever was in progress when the app last quit.
     func start() {
-        for item in items where item.isActive { begin(item) }
+        for item in items where item.isActive { startOrQueue(item) }
+        UpdateSteps.show(in: self)
     }
 
     /// Called when the app quits. Active items keep their status so they resume next launch.
     func shutdown() {
         for item in items { stopTransfer(for: item) }
-        saveDownloads()
+        saveNow()
         saveQueue.sync {}
     }
 
     // MARK: - Adding downloads
-    /// nexadownload://cancel?id=…, or
-    /// nexadownload://download?url=…&kind=link|video|page&media=…&title=…&referrer=…&segments=…
+    /// nexadownload://cancel?id=…,
+    /// nexadownload://playlist?list=…&section=…&quality=…&startAt=…, or
+    /// nexadownload://download?url=…&kind=link|video|page&media=…&title=…&referrer=…&segments=…&startAt=…
     func addFromNexaURL(_ nexaURL: URL) {
         let query = URLComponents(url: nexaURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? {
@@ -359,6 +399,14 @@ final class DownloadManager: ObservableObject {
         let id = value("id").flatMap(UUID.init)
         if nexaURL.host == "cancel" {
             if let item = items.first(where: { $0.id == id }) { cancel(item) }
+            return
+        }
+        let startAt = value("startAt").flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
+        if nexaURL.host == "playlist" {
+            guard let info = value("list").flatMap(Playlists.take) else { return }
+            add(info, entries: info.entries(in: value("section")),
+                quality: value("quality").flatMap(PlaylistQuality.init) ?? .p1080,
+                folder: defaultDownloadsFolder, startAt: startAt)
             return
         }
         guard let string = value("url"), let url = Self.webURL(from: string) else { return }
@@ -371,7 +419,7 @@ final class DownloadManager: ObservableObject {
                                      subtitle: value("subtitle"), hasVideo: value("hasVideo") != "false",
                                      expectedBytes: value("size").flatMap(Int64.init),
                                      referrer: value("referrer")) else { return }
-            add(url: url, folder: defaultDownloadsFolder, job: job, id: id)
+            add(url: url, folder: defaultDownloadsFolder, job: job, id: id, startAt: startAt)
             return
         }
         add(url: url, folder: defaultDownloadsFolder,
@@ -379,16 +427,20 @@ final class DownloadManager: ObservableObject {
             referrer: value("referrer"),
             title: kind == "link" ? nil : value("title"),
             isVideoPage: kind == "page",
-            media: value("media").flatMap(Self.webURL), id: id)
+            media: value("media").flatMap(Self.webURL), id: id, startAt: startAt)
     }
 
     /// Direct links start immediately; video pages open the format picker first.
     func add(url: URL, folder: URL, segmentCount: Int, referrer: String? = nil,
-             title: String? = nil, isVideoPage: Bool = false, media: URL? = nil, id: UUID? = nil) {
+             title: String? = nil, isVideoPage: Bool = false, media: URL? = nil, id: UUID? = nil, startAt: Date? = nil) {
+        if useYtDlp, Playlists.isListPage(url), let list = Playlists.listURL(for: url) {
+            sheet = .playlist(PlaylistRequest(url: list, folder: folder, startAt: startAt))
+            return
+        }
         if isVideoPage || Self.isStreamingPage(url) {
             if useYtDlp {
                 sheet = .formats(FormatRequest(url: url, folder: folder, referrer: referrer,
-                                               title: title, media: media))
+                                               title: title, media: media, startAt: startAt))
             } else {
                 let item = DownloadItem(url: url, folder: folder, segmentCount: segmentCount)
                 item.status = .failed
@@ -401,18 +453,43 @@ final class DownloadManager: ObservableObject {
         let item = DownloadItem(id: id ?? UUID(), url: url, folder: folder, segmentCount: segmentCount)
         item.referrer = referrer
         item.title = title
-        if id != nil { withoutPicker.insert(item.id) }
+        // Nobody may be there to choose a format at a scheduled time.
+        if id != nil || startAt != nil { withoutPicker.insert(item.id) }
         items.append(item)
-        begin(item)
+        startOrSchedule(item, at: startAt)
     }
 
     /// Start a streaming-site download with the formats the user chose.
-    func add(url: URL, folder: URL, job: YtDlpJob, id: UUID? = nil) {
+    func add(url: URL, folder: URL, job: YtDlpJob, id: UUID? = nil, startAt: Date? = nil) {
         let item = DownloadItem(id: id ?? UUID(), url: url, folder: folder, segmentCount: 1)
         item.ytDlpJob = job
         item.filename = sanitizedFilename(job.title)
         items.append(item)
-        begin(item)
+        startOrSchedule(item, at: startAt)
+    }
+
+    /// Queue videos of a playlist or channel, in a folder named after it.
+    func add(_ info: PlaylistInfo, entries: [PlaylistEntry], quality: PlaylistQuality, folder: URL, startAt: Date? = nil) {
+        let listFolder = folder.appendingPathComponent(sanitizedFilename(info.title), isDirectory: true)
+        let waiting = Set(items.filter { $0.isActive || $0.isScheduled }.filter { $0.folder == listFolder }.map(\.url))
+        let new = entries.filter { !waiting.contains($0.url) }
+        let id = UUID()
+        let positions = Dictionary(uniqueKeysWithValues: info.entries.enumerated().map { ($1.id, $0 + 1) })
+        let digits = max(2, String(info.entries.count).count)
+        for (index, entry) in new.enumerated() {
+            let item = DownloadItem(url: entry.url, folder: listFolder, segmentCount: 1)
+            // A channel lists its newest video first, so numbers would change with every upload.
+            let prefix = info.isChannel ? "" : String(format: "%0\(digits)d - ", positions[entry.id] ?? index + 1)
+            item.ytDlpJob = quality.job(title: entry.title, namePrefix: prefix)
+            item.filename = prefix + sanitizedFilename(entry.title)
+            item.playlist = PlaylistMembership(id: id, title: info.title, position: index + 1, count: new.count)
+            items.append(item)
+            startOrSchedule(item, at: startAt)
+        }
+    }
+
+    private func startOrSchedule(_ item: DownloadItem, at date: Date?) {
+        if let date, date > Date() { schedule([item], at: date) } else { startOrQueue(item) }
     }
 
     static func webURL(from string: String) -> URL? {
@@ -438,20 +515,38 @@ final class DownloadManager: ObservableObject {
     func pause(_ item: DownloadItem) {
         guard item.isPausable else { return }
         stopTransfer(for: item)
+        item.error = nil
         setStatus(.paused, for: item)
+    }
+
+    /// Start later, continuing from what has already been downloaded.
+    func schedule(_ chosen: [DownloadItem], at date: Date) {
+        for item in chosen where !item.isComplete {
+            stopTransfer(for: item)
+            item.error = nil
+            item.startAt = date
+            setStatus(.scheduled, for: item)
+        }
+    }
+
+    /// The videos still to be downloaded from the playlist `item` belongs to.
+    func unfinishedItems(inPlaylistOf item: DownloadItem) -> [DownloadItem] {
+        guard let playlist = item.playlist else { return [] }
+        return items.filter { $0.playlist?.id == playlist.id && !$0.isComplete && !$0.isCancelled }
     }
 
     /// Continue a paused or failed download from where it stopped.
     func resume(_ item: DownloadItem) {
         guard item.canResume else { return }
         withoutPicker.remove(item.id)
-        begin(item)
+        startOrQueue(item)
     }
 
     func cancel(_ item: DownloadItem) {
         guard item.isControllable else { return }
         stopTransfer(for: item)
         discardPartialData(for: item)
+        item.startAt = nil
         item.error = DownloadItem.cancelled
         setStatus(.failed, for: item)
     }
@@ -465,13 +560,13 @@ final class DownloadManager: ObservableObject {
 
     func pauseAll() { items.forEach(pause) }
 
-    /// Paused and failed downloads, but not those the user cancelled.
-    var resumableItems: [DownloadItem] { items.filter { $0.canResume && !$0.isCancelled } }
+    /// Paused and failed downloads, but not those the user cancelled or set for later.
+    var resumableItems: [DownloadItem] { items.filter { $0.canResume && !$0.isCancelled && !$0.isScheduled } }
 
     func resumeAll() {
         for item in resumableItems {
             withoutPicker.insert(item.id)
-            begin(item)
+            startOrQueue(item)
         }
     }
 
@@ -484,12 +579,15 @@ final class DownloadManager: ObservableObject {
     }
 
     /// What Clear All takes off the list: everything that isn't running right now.
-    var clearableItems: [DownloadItem] { items.filter { !$0.isActive } }
+    var clearableItems: [DownloadItem] { items.filter { !isRunning($0) } }
+
+    /// False for videos of a playlist that are waiting for their turn.
+    func isRunning(_ item: DownloadItem) -> Bool { transfers[item.id] != nil }
 
     /// Takes `chosen` off the list, with the partial files of unfinished ones. Any that have
     /// started again since they were chosen are left alone. Finished files and the log are kept.
     func clear(_ chosen: [DownloadItem]) {
-        let ids = Set(chosen.filter { !$0.isActive }.map(\.id))
+        let ids = Set(chosen.filter { !isRunning($0) }.map(\.id))
         for item in items where ids.contains(item.id) && !item.isComplete { discardPartialData(for: item) }
         items.removeAll { ids.contains($0.id) }
         saveDownloads()
@@ -505,10 +603,87 @@ final class DownloadManager: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    // MARK: - Notices
+    func show(_ notice: Notice) {
+        dismissNotice(notice.id)
+        notices.append(notice)
+    }
+
+    func dismissNotice(_ id: String) { notices.removeAll { $0.id == id } }
+
+    // MARK: - Taking turns
+    /// Videos of a playlist wait for their turn; anything else starts at once.
+    private func startOrQueue(_ item: DownloadItem) {
+        guard item.playlist != nil else { return begin(item) }
+        guard transfers[item.id] == nil else { return }
+        item.error = nil
+        item.startAt = nil
+        setStatus(.queued, for: item)
+        dismissNotice("playlist")
+    }
+
+    private func startNextInPlaylist() {
+        guard Date() >= nextTurn, let next = items.first(where: { $0.playlist != nil && $0.status == .queued }),
+              !items.contains(where: { $0.playlist != nil && transfers[$0.id] != nil }) else { return }
+        begin(next)
+    }
+
+    /// Leaves the rest of the playlists for later, so that one problem isn't repeated for every video.
+    private func pausePlaylists(because reason: String) {
+        failuresInARow = 0
+        for item in items where item.playlist != nil && item.status == .queued { setStatus(.paused, for: item) }
+        show(Notice(id: "playlist", text: "Playlist downloads are paused. \(reason)", actions: [
+            .init(title: "Resume") { [weak self] in
+                guard let self else { return }
+                dismissNotice("playlist")
+                for item in resumableItems where item.playlist != nil && item.status == .paused { startOrQueue(item) }
+            },
+        ]))
+    }
+
+    // MARK: - Scheduled starts
+    private func startScheduled() {
+        let now = Date()
+        let due = items.filter { $0.isScheduled && ($0.startAt ?? now) <= now }
+        guard !due.isEmpty else { return }
+        let missed = due.filter { now.timeIntervalSince($0.startAt ?? now) > Schedule.tolerance }
+        let waits = Preferences.shared.missedSchedule == .wait
+        if let time = missed.compactMap(\.startAt).min() {
+            let what = missed.count == 1 ? "1 download" : "\(missed.count) downloads"
+            show(Notice(id: "missed", text: "\(what) set for \(Schedule.text(time)) didn't start on time, because NexaDownloader was closed or the Mac was asleep. "
+                        + (waits ? "Click Resume when you want to continue." : "Started now instead.")))
+        }
+        for item in due {
+            if waits, missed.contains(where: { $0 === item }) {
+                item.startAt = nil
+                setStatus(.paused, for: item)
+            } else {
+                startOrQueue(item)
+            }
+        }
+    }
+
+    /// Keeps the Mac from going to sleep by itself during downloads and, if the user wants, until a scheduled one.
+    private func updateActivity() {
+        let scheduled = items.contains { $0.isScheduled }
+        let options: ProcessInfo.ActivityOptions?
+        if items.contains(where: { $0.isActive }) || (scheduled && Preferences.shared.keepAwakeForSchedule) {
+            options = .userInitiated
+        } else {
+            options = scheduled ? .userInitiatedAllowingIdleSystemSleep : nil   // still keeps the timer on time
+        }
+        guard activity?.options != options else { return }
+        if let activity { ProcessInfo.processInfo.endActivity(activity.token) }
+        activity = options.map {
+            (ProcessInfo.processInfo.beginActivity(options: $0, reason: "Downloads are running or scheduled"), $0)
+        }
+    }
+
     // MARK: - Running transfers
     private func begin(_ item: DownloadItem) {
         guard transfers[item.id] == nil else { return }
         item.error = nil
+        item.startAt = nil
         item.destinationURL = nil
 
         // Weak box so the handler can recognise events from a transfer that was replaced.
@@ -550,6 +725,7 @@ final class DownloadManager: ObservableObject {
             setStatus(.merging, for: item)
         case .finished(let url):
             transfers[item.id] = nil
+            if item.playlist != nil { endTurn(); failuresInARow = 0 }
             item.destinationURL = url
             item.partURL = nil
             item.segments = []
@@ -572,15 +748,26 @@ final class DownloadManager: ObservableObject {
                 item.error = "This link is a web page, not a file."
                 setStatus(.failed, for: item)
             }
-        case .failed(let message):
+        case .failed(let message, let affectsAll):
             stopTransfer(for: item)
             item.error = message
+            if item.playlist != nil && affectsAll {
+                setStatus(.paused, for: item)   // nothing is wrong with this video, so keep it with the others
+                pausePlaylists(because: message)
+                return
+            }
             setStatus(.failed, for: item)
+            guard item.playlist != nil else { return }
+            failuresInARow += 1
+            if failuresInARow >= 4 { pausePlaylists(because: "\(failuresInARow) videos in a row failed. The last one said: \(message)") }
         }
     }
 
+    private func endTurn() { nextTurn = Date().addingTimeInterval(.random(in: Playlists.pause)) }
+
     private func stopTransfer(for item: DownloadItem) {
         guard let transfer = transfers.removeValue(forKey: item.id) else { return }
+        if item.playlist != nil { endTurn() }
         let segments = transfer.stop()
         item.segments = segments
         item.speedBytesPerSecond = 0
@@ -611,25 +798,37 @@ final class DownloadManager: ObservableObject {
             if item.speedBytesPerSecond != delta { item.speedBytesPerSecond = delta }
         }
         lastBytes = current
-        // The menu in the browser reads progress from the saved list.
-        if !current.isEmpty { saveDownloads() }
+        startScheduled()
+        startNextInPlaylist()
+        updateActivity()
+        // The menu in the browser reads progress from the saved list. A very long list is saved less often.
+        ticks += 1
+        if !transfers.isEmpty, ticks % (1 + items.count / 200) == 0 { saveDownloads() }
     }
 
     // MARK: - Persistence
     private func ytDlpTempFolder(for item: DownloadItem) -> URL {
-        supportFolder.appendingPathComponent("partial/\(item.id.uuidString)", isDirectory: true)
+        Self.supportFolder.appendingPathComponent("partial/\(item.id.uuidString)", isDirectory: true)
     }
 
-    private let supportFolder: URL = {
+    static let supportFolder: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("com.nexadownloader", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
 
-    private var storageURL: URL { supportFolder.appendingPathComponent("downloads.json") }
+    private var storageURL: URL { Self.supportFolder.appendingPathComponent("downloads.json") }
 
+    /// Saves once for all the changes made in this turn of the main thread.
     func saveDownloads() {
+        guard !saveIsPending else { return }
+        saveIsPending = true
+        DispatchQueue.main.async { [self] in if saveIsPending { saveNow() } }
+    }
+
+    private func saveNow() {
+        saveIsPending = false
         let records = items.map { $0.record() }
         let url = storageURL
         saveQueue.async {

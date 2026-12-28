@@ -14,6 +14,7 @@ struct FormatPickerView: View {
     @State private var video: FormatOption?
     @State private var audio: FormatOption?
     @State private var subtitle: FormatOption?
+    @State private var startAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,11 +58,18 @@ struct FormatPickerView: View {
             }
 
             Divider()
+            StartTimeControl(startAt: $startAt)
+                .padding([.horizontal, .top])
             HStack {
+                if let list = Playlists.listURL(for: request.url) {
+                    Button("Whole Playlist…") {
+                        manager.sheet = .playlist(PlaylistRequest(url: list, folder: request.folder, startAt: startAt))
+                    }
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Download") { startDownload() }
+                Button(startAt == nil ? "Download" : "Schedule") { startDownload() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(info == nil || (video == nil && audio == nil))
@@ -69,7 +77,10 @@ struct FormatPickerView: View {
             .padding()
         }
         .frame(width: 520, height: 620)
-        .onAppear { loadFormats() }
+        .onAppear {
+            startAt = request.startAt
+            loadFormats()
+        }
         .onDisappear { process?.stop() }
     }
 
@@ -117,7 +128,8 @@ struct FormatPickerView: View {
         manager.add(url: usingMedia ? request.media! : request.url, folder: request.folder,
                     job: YtDlpJob(info: info, video: video, audio: audio, subtitle: subtitle,
                                   referrer: usingMedia ? request.url.absoluteString : request.referrer,
-                                  fixedTitle: usingMedia ? request.title : nil))
+                                  fixedTitle: usingMedia ? request.title : nil),
+                    startAt: startAt)
         dismiss()
     }
 }

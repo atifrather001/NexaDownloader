@@ -20,6 +20,9 @@ speed limits, and one-click updates.
 - **Clear All**: empties the list after you confirm. Unfinished downloads lose their partial files; running ones stay.
 - **Logs**: a tab that records every finished download with its date, size and location, also after the list is cleared.
   **Export CSV…** saves it for Numbers or Excel, and **Clear Logs…** empties it. Neither touches the downloaded files.
+- **Playlists and channels**: paste the address of a YouTube playlist or channel, or use the Nexa button on its page. Pick the
+  videos and the highest quality you want. See [Playlists and channels](#playlists-and-channels).
+- **Scheduler**: start a download, or a whole playlist, at a set time. See [Scheduled downloads](#scheduled-downloads).
 - **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
 - **Safari**: the same button and menu, from an extension inside the app. See [Safari](#safari).
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
@@ -32,7 +35,7 @@ speed limits, and one-click updates.
 - **Save location**: choose your default downloads folder.
 - **URL scheme**: `nexadownload://download?url=...` lets other apps/extensions send links.
 - **Persistence**: downloads survive a restart and resume on launch.
-- **Check for Updates**: in About, Settings and the app menu. It downloads the newest GitHub release, checks its SHA-256, and installs it when you click **Install and Reopen**. It only connects when you click.
+- **Check for Updates**: at the top right of the window, and in About, Settings and the app menu. It downloads the newest GitHub release, checks its SHA-256, and installs it when you click **Install and Reopen**. It only connects when you click.
 
 ## Requirements
 
@@ -118,8 +121,8 @@ Without `--sign`, the app gets an ad-hoc signature, which is enough on your own 
 2. Go to `chrome://extensions` (or `edge://extensions`).
 3. Enable **Developer mode** (top-right toggle).
 4. Click **Load unpacked** and select the `extension/` folder inside this project.
-The extension has a fixed ID, so there is nothing else to configure. After updating the code,
-click the extension's **Reload** button.
+The extension has a fixed ID, so there is nothing else to configure. After changing the code
+without raising the extension's version, click its **Reload** button.
 
 ## Safari
 
@@ -147,6 +150,9 @@ needs Xcode installed; the script uses it automatically.
   the server supports ranges, then N connections write into one `.nexapart` file that is renamed when complete.
   Without range support it uses a single connection.
 - `YtDlp.swift` — lists formats with yt-dlp and downloads the chosen ones, with progress and pause/resume.
+- `Playlists.swift` + `PlaylistView.swift` — lists playlists and channels with yt-dlp. The videos take turns (`DownloadEngine.swift`).
+- `Schedule.swift` — the start-time controls. The app's one-second timer starts what is due.
+- `Notices.swift` — messages above the list, such as steps left after an update.
 - `NativeMessagingHost` — a small stdio bridge. Chrome/Edge send it JSON; it launches
   the app via `nexadownload://download?url=...`.
 - `BrowserRequests` — answers the extension's requests; shared by the native host and the app.
@@ -165,6 +171,28 @@ needs Xcode installed; the script uses it automatically.
 4. Pick a resolution (or audio only) from the menu under the button.
 5. yt-dlp fetches and merges video + audio + subtitles into your Downloads folder.
 
+## Playlists and channels
+
+- **In the app**: Add Download, and paste the address. **In the browser**: the **Nexa** button at the top right of a playlist or
+  channel page, or **Whole playlist…** in the menu of a video that is playing from one.
+- The quality is an upper limit. A video that doesn't come in it is saved in the next lower one.
+- Files go into a folder named after the list. Videos of a playlist are numbered in its order. Adding the same playlist again
+  only downloads what is missing from that folder.
+- Videos download one at a time, with a pause of 10 to 20 seconds in between. If YouTube refuses a request, or four videos in a
+  row fail, the rest are paused until you click **Resume**.
+- **With YouTube sign-in on, this uses your account.** YouTube can suspend accounts used for downloading, and large lists raise
+  that risk. The pauses lower it but don't remove it. A spare account is safer.
+
+## Scheduled downloads
+
+Choose **At a set time** when you add a download, in the app or in the Nexa menu, or right-click one in the list.
+
+- NexaDownloader must be open (its window can be closed) and the Mac awake. The app keeps the Mac from going to sleep by itself
+  until then, unless you turn that off. It can't stop a laptop from sleeping when you close the lid.
+- If the time is missed, the download starts as soon as the app is open and the Mac awake, and a message says so. In Settings
+  you can have it stay paused instead.
+- Some sites give out links that expire after a while. Those can't be scheduled far ahead.
+
 ## About screen
 
 The **About** and **Settings** icons sit at the top right of the window. About shows the logos, the version,
@@ -175,6 +203,11 @@ Check for Updates, links to this repository, and the version details to paste in
 1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`, and commit.
 2. Run `./package-release.sh` on a Mac. It builds for both processor types and makes `dist/NexaDownloader-macOS.zip`.
 3. Publish it as `v` plus the version, for example `gh release create v1.4.0 dist/NexaDownloader-macOS.zip`.
+
+The tag must be a commit on `main`: on a Mac where Chrome loads the extension from a clone of this repository, the installer
+moves that clone forward to the tag. It leaves a clone alone if it has changes, other commits or another branch, and says so.
+
+Raise `version` in `extension/manifest.json` whenever the extension changes. Chrome loads the new files once it differs.
 
 Check for Updates looks for that file name and compares the version in the tag.
 

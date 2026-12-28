@@ -112,6 +112,21 @@ struct YtDlpJob: Codable {
     let referrer: String?
     /// Name to use instead of yt-dlp's, which for a bare stream is just "master" or "index".
     let fixedTitle: String?
+    /// How yt-dlp ranks the formats, for playlists, where they aren't chosen one by one.
+    var formatSort: String?
+    /// Set for videos of a playlist, which are named "01 - Title" instead of "Title (1080p)".
+    var namePrefix: String?
+
+    init(playlistVideo title: String, hasVideo: Bool, format: String) {
+        self.title = title
+        self.hasVideo = hasVideo
+        formatSelector = format
+        filenameSuffix = ""
+        subtitleLanguage = nil
+        expectedBytes = nil
+        referrer = nil
+        fixedTitle = nil
+    }
 
     /// A job chosen in the browser's menu. The values arrive in a URL that any
     /// program could open, so they must not look like command-line options.
@@ -151,12 +166,23 @@ struct YtDlpJob: Codable {
 
 struct YtDlpError: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    /// The next download would fail in the same way, so a playlist should stop here.
+    let affectsAll: Bool
+
+    init(_ message: String, affectsAll: Bool = false) {
+        errorDescription = message
+        self.affectsAll = affectsAll
+    }
+
+    private static let generalProblems = ["not a bot", "HTTP Error 429", "Too Many Requests", "rate-limited", "try again later",
+                                          "cookies database", "Failed to decrypt", "Failed to resolve", "Network is unreachable",
+                                          "No space left on device"]
 
     /// yt-dlp's own "ERROR:" lines, without the advice about command-line options.
     init(output: String) {
         let lines = output.components(separatedBy: .newlines)
         let line = lines.last { $0.hasPrefix("ERROR:") } ?? lines.last { !$0.isEmpty } ?? "yt-dlp failed."
+        let affectsAll = Self.generalProblems.contains { line.localizedCaseInsensitiveContains($0) }
         var message = line.replacingOccurrences(of: "ERROR: ", with: "")
         for marker in [" Use --cookies", " See  https", "; please report"] {
             if let range = message.range(of: marker) { message = String(message[..<range.lowerBound]) }
@@ -171,7 +197,7 @@ struct YtDlpError: LocalizedError {
         if let browser = Preferences.shared.youTubeBrowser, Self.isBlockedCookieFolder(message) {
             message = "macOS is blocking NexaDownloader from reading your \(browser.name) sign-in. In System Settings > Privacy & Security > Files & Folders, turn on \(browser.name) under NexaDownloader. Then quit and reopen NexaDownloader."
         }
-        self.init(message)
+        self.init(message, affectsAll: affectsAll)
     }
 
     /// macOS 27 keeps other apps out of the browsers' folders, and yt-dlp reports that as
@@ -180,7 +206,11 @@ struct YtDlpError: LocalizedError {
         guard message.contains("cookies database in") else { return false }
         let parts = message.components(separatedBy: "\"")
         guard parts.count >= 3 else { return false }
-        if let folder = opendir(parts[1]) {
+        return isBlockedFolder(parts[1])
+    }
+
+    static func isBlockedFolder(_ path: String) -> Bool {
+        if let folder = opendir(path) {
             closedir(folder)
             return false
         }
@@ -214,6 +244,20 @@ enum CookieBrowser: String, CaseIterable, Identifiable {
         }
     }
 
+    /// macOS 27 refuses access to this browser's folder until the user allows it.
+    var isBlocked: Bool {
+        let folder: String
+        switch self {
+        case .chrome: folder = "Google/Chrome"
+        case .brave: folder = "BraveSoftware/Brave-Browser"
+        case .edge: folder = "Microsoft Edge"
+        case .firefox: folder = "Firefox/Profiles"
+        case .safari: return false   // a different permission, which yt-dlp's message explains
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return YtDlpError.isBlockedFolder(support.appendingPathComponent(folder).path)
+    }
+
     static var installed: [CookieBrowser] {
         allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
     }
@@ -221,7 +265,7 @@ enum CookieBrowser: String, CaseIterable, Identifiable {
 
 // MARK: - YtDlp
 enum YtDlp {
-    static let missing = YtDlpError("yt-dlp is not installed. In Terminal, run: brew install yt-dlp ffmpeg")
+    static let missing = YtDlpError("yt-dlp is not installed. In Terminal, run: brew install yt-dlp ffmpeg", affectsAll: true)
 
     static var path: String? {
         let path = Preferences.shared.ytDlpPath
@@ -229,7 +273,11 @@ enum YtDlp {
     }
 
     static func commonArguments(for url: URL) -> [String] {
-        var args = ["--no-playlist", "--playlist-items", "1"]
+        ["--no-playlist", "--playlist-items", "1"] + signInArguments(for: url)
+    }
+
+    static func signInArguments(for url: URL) -> [String] {
+        var args: [String] = []
         // The sign-in is used for YouTube only, and only if the user chose a browser.
         if DownloadManager.isYouTube(url), let browser = Preferences.shared.youTubeBrowser {
             args += ["--cookies-from-browser", browser.rawValue]
@@ -359,14 +407,22 @@ final class YtDlpTransfer: Transfer {
     }
 
     func start() {
-        guard let path = YtDlp.path else { return emit(.failed(YtDlp.missing.localizedDescription)) }
+        guard let path = YtDlp.path else { return emit(.failed(YtDlp.missing.localizedDescription, affectsAll: true)) }
         guard !job.formatSelector.contains("+") || Tools.find("ffmpeg") != nil else {
-            return emit(.failed("ffmpeg is needed to join video and sound. In Terminal, run: brew install ffmpeg"))
+            return emit(.failed("ffmpeg is needed to join video and sound. In Terminal, run: brew install ffmpeg", affectsAll: true))
         }
         var args = YtDlp.commonArguments(for: url) + YtDlp.refererArguments(job.referrer)
         // "%" is special in yt-dlp's file name template.
         func literal(_ s: String) -> String { sanitizedFilename(s).replacingOccurrences(of: "%", with: "%%") }
         let name = job.fixedTitle.map(literal) ?? "%(title).150B"
+        let fileName: String
+        if let prefix = job.namePrefix {
+            fileName = "\(prefix.replacingOccurrences(of: "%", with: "%%"))\(name).%(ext)s"
+            args += ["--sleep-requests", "0.75"]   // part of a playlist: go easy on the site
+        } else {
+            fileName = "\(name) (\(literal(job.filenameSuffix))).%(ext)s"
+        }
+        if let sort = job.formatSort { args += ["-S", sort] }
         args += ["-f", job.formatSelector, "--merge-output-format", "mp4/mkv"]
         if let language = job.subtitleLanguage {
             args += ["--write-subs", "--write-auto-subs", "--sub-langs", language, "--convert-subs", "srt"]
@@ -374,7 +430,7 @@ final class YtDlpTransfer: Transfer {
         }
         if let maxSpeedKBps { args += ["--limit-rate", "\(maxSpeedKBps)K"] }
         args += ["-P", "home:\(folder.path)", "-P", "temp:\(tempFolder.path)",
-                 "-o", "\(name) (\(literal(job.filenameSuffix))).%(ext)s",
+                 "-o", fileName,
                  "--quiet", "--progress", "--newline",
                  "--progress-template",
                  "download:NEXA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
@@ -385,7 +441,8 @@ final class YtDlpTransfer: Transfer {
             if status == 0, let resultPath, FileManager.default.fileExists(atPath: resultPath) {
                 emit(.finished(URL(fileURLWithPath: resultPath)))
             } else {
-                emit(.failed(YtDlpError(output: errors).localizedDescription))
+                let error = YtDlpError(output: errors)
+                emit(.failed(error.localizedDescription, affectsAll: error.affectsAll))
             }
         }
     }

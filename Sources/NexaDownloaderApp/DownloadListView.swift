@@ -35,6 +35,15 @@ struct DownloadRowView: View {
     @ObservedObject var item: DownloadItem
     @ObservedObject var manager: DownloadManager
 
+    private var mainAction: String {
+        item.isPausable ? "Pause" : item.isScheduled ? "Start Now" : item.isCancelled ? "Start Again" : "Resume"
+    }
+
+    private var source: String {
+        if let playlist = item.playlist { return "\(playlist.title) · \(playlist.position) of \(playlist.count)" }
+        return item.url.lastPathComponent.isEmpty ? item.url.absoluteString : item.url.lastPathComponent
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
@@ -57,7 +66,7 @@ struct DownloadRowView: View {
                             .padding(.vertical, 2)
                             .background(item.statusColor.opacity(0.12), in: Capsule())
                     }
-                    Text(item.url.lastPathComponent.isEmpty ? item.url.absoluteString : item.url.lastPathComponent)
+                    Text(source)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -92,7 +101,7 @@ struct DownloadRowView: View {
 
             // Controls
             HStack(spacing: 8) {
-                Button(item.isPausable ? "Pause" : item.isCancelled ? "Start Again" : "Resume") {
+                Button(mainAction) {
                     item.isPausable ? manager.pause(item) : manager.resume(item)
                 }
                 .buttonStyle(.bordered)
@@ -103,6 +112,11 @@ struct DownloadRowView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(!item.isControllable)
+
+                if item.isScheduled {
+                    Button("Change Time…") { manager.sheet = .schedule(item) }
+                        .buttonStyle(.bordered)
+                }
 
                 Button("Open in Finder") {
                     manager.revealInFinder(item)
@@ -122,12 +136,22 @@ struct DownloadRowView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
-            Button(item.isPausable ? "Pause" : item.isCancelled ? "Start Again" : "Resume") {
+            Button(mainAction) {
                 item.isPausable ? manager.pause(item) : manager.resume(item)
             }
             .disabled(item.isComplete)
             Button("Cancel") { manager.cancel(item) }
                 .disabled(!item.isControllable)
+            Button(item.isScheduled ? "Change Time…" : "Start at a Set Time…") { manager.sheet = .schedule(item) }
+                .disabled(item.isComplete)
+            if item.playlist != nil {
+                Divider()
+                let videos = manager.unfinishedItems(inPlaylistOf: item)
+                Button("Pause Whole Playlist") { videos.forEach(manager.pause) }
+                    .disabled(!videos.contains { $0.isPausable })
+                Button("Cancel Whole Playlist") { videos.forEach(manager.cancel) }
+                    .disabled(!videos.contains { $0.isControllable })
+            }
             Divider()
             Button("Reveal in Finder") { manager.revealInFinder(item) }
             Button("Copy URL") {

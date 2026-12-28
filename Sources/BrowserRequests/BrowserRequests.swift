@@ -3,6 +3,8 @@
 // (Chrome, Edge, Brave) and by the app itself (Safari, see SafariBridge.swift):
 //   formats   list the qualities of a video page
 //   download  start a download in the app (nexadownload://download?…)
+//   list      read a playlist or channel; answers with a token for "playlist"
+//   playlist  download the videos of that list (nexadownload://playlist?…)
 //   status    progress of a download, from the app's saved list
 //   cancel    cancel a download
 //   reveal    show a finished file in Finder
@@ -73,18 +75,40 @@ func savedDownload(_ id: Any?) -> Message? {
     return find(in: "log.json").map { ["status": "completed", "destinationURL": $0["file"] ?? ""] }
 }
 
+/// Asks the app's program, without showing the app, and returns its JSON answer.
+func ask(_ option: String, _ message: Message) -> Message? {
+    guard let app = appURL?.appendingPathComponent("Contents/MacOS/NexaDownloader").path,
+          let json = try? JSONSerialization.data(withJSONObject: message),
+          let result = run(app, [option, String(decoding: json, as: UTF8.self)]) else { return nil }
+    return try? JSONSerialization.jsonObject(with: result.output) as? Message
+}
+
+/// The app deletes a list once it has added the videos.
+func waitUntilTaken(_ token: String) -> Bool {
+    let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("com.nexadownloader/playlists/\(token).json")
+    for _ in 0..<80 {
+        if !FileManager.default.fileExists(atPath: file.path) { return true }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    return false
+}
+
 /// Carries out one request from the extension and returns the answer.
 public func answer(_ message: Message) -> Message {
     switch message["action"] as? String {
     case "formats":
         guard isWebURL(message["url"]) else { return failure("Missing or invalid url") }
-        guard let app = appURL?.appendingPathComponent("Contents/MacOS/NexaDownloader").path,
-              let json = try? JSONSerialization.data(withJSONObject: message),
-              let result = run(app, ["--formats", String(decoding: json, as: UTF8.self)]),
-              let formats = try? JSONSerialization.jsonObject(with: result.output) as? Message else {
-            return failure("Could not read the video's formats.")
+        return ask("--formats", message) ?? failure("Could not read the video's formats.")
+    case "list":
+        guard isWebURL(message["url"]) else { return failure("Missing or invalid url") }
+        return ask("--playlist", message) ?? failure("Could not read the list of videos.")
+    case "playlist":
+        guard let token = message["list"] as? String, UUID(uuidString: token) != nil else { return failure("Missing list") }
+        guard openInApp("playlist", message.filter { $0.key != "action" }), waitUntilTaken(token) else {
+            return failure("NexaDownloader did not add the videos. Open the app and try again.")
         }
-        return formats
+        return ["ok": true]
     case "download":
         guard isWebURL(message["url"]) else { return failure("Missing or invalid url") }
         if openInApp("download", message.filter { $0.key != "action" }) {

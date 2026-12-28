@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var useYtDlp = false
     @State private var ytDlpPath = ""
     @State private var youTubeBrowser: CookieBrowser?
+    @State private var missedSchedule = Schedule.Missed.start
+    @State private var keepAwake = true
     @State private var maxSpeed = "" // KB/s, empty = unlimited
 
     var body: some View {
@@ -56,6 +58,15 @@ struct SettingsView: View {
                         }
                     }
                     Text("Downloads are saved here by default.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+
+                settingsSection(title: "Scheduled Downloads") {
+                    Picker("If a start time is missed", selection: $missedSchedule) {
+                        ForEach(Schedule.Missed.allCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle("Keep the Mac awake until scheduled downloads start", isOn: $keepAwake)
+                    Text("They can only start while NexaDownloader is open and the Mac is awake. A closed laptop lid still puts it to sleep.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
 
@@ -116,6 +127,8 @@ struct SettingsView: View {
             useYtDlp = manager.useYtDlp
             ytDlpPath = manager.ytDlpPath
             youTubeBrowser = Preferences.shared.youTubeBrowser
+            missedSchedule = Preferences.shared.missedSchedule
+            keepAwake = Preferences.shared.keepAwakeForSchedule
             maxSpeed = manager.maxSpeedKBps == nil ? "" : "\(manager.maxSpeedKBps!)"
         }
     }
@@ -134,6 +147,8 @@ struct SettingsView: View {
         manager.useYtDlp = useYtDlp
         manager.ytDlpPath = ytDlpPath
         Preferences.shared.youTubeBrowser = youTubeBrowser
+        Preferences.shared.missedSchedule = missedSchedule
+        Preferences.shared.keepAwakeForSchedule = keepAwake
         manager.maxSpeedKBps = maxSpeed.isEmpty ? nil : Int(maxSpeed)
     }
 }
