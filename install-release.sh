@@ -60,15 +60,12 @@ for f in register-host.sh install-release.sh; do
   fi
 done
 
-# Register the native messaging host (auto-detects the extension ID).
+# Register the native messaging host.
 REGISTER_ARGS=("--app" "$APP_DST")
-if [ -d "$EXT_DST" ]; then
-  REGISTER_ARGS+=("--extension-dir" "$EXT_DST")
-fi
 if [ "${#PASS[@]}" -gt 0 ]; then
-  bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}" "${PASS[@]}" || true
+  bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}" "${PASS[@]}"
 else
-  bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}" || true
+  bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}"
 fi
 
 echo ""
@@ -76,11 +73,8 @@ echo "==> Next steps:"
 echo "    1. On chrome://extensions, enable Developer mode, click 'Load unpacked'."
 echo "    2. Select this folder:"
 echo "         $EXT_DST"
-echo "    3. Run this installer once more to register the extension ID:"
-echo "         bash install-release.sh --register-only"
-echo "       (or run: bash \"$SUPPORT_DIR/register-host.sh\")"
-echo "    4. Launch NexaDownloader from /Applications, enable 'Use yt-dlp' in"
-echo "       Settings, open a YouTube video, and click the Nexa button."
+echo "    3. Open a YouTube video and click the Nexa button."
+echo "       (YouTube needs these helpers: brew install yt-dlp ffmpeg)"
 
 if [ -d "/Applications/Google Chrome.app" ]; then
   open -a "Google Chrome" "chrome://extensions" 2>/dev/null || true

@@ -13,7 +13,7 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 
 ## Features
 
-- **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), then merge them.
+- **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), each writing into its own part of the file.
 - **Pause / resume / cancel** individual or all downloads.
 - **Browser integration**: Chrome/Edge extension injects a floating **"Nexa" button** over video elements on any site (top-right of the video), plus small **"Nexa"** buttons next to direct downloadable file links (`.mp4`, `.zip`, `.pdf`, …). Clicking sends the link to the Mac app; video pages open the format-picker window.
 - **YouTube & streaming sites**: when a video page is detected, NexaDownloader uses yt-dlp to list **all available formats** and lets you pick:
@@ -53,11 +53,7 @@ Every push to `main` is built on a GitHub macOS runner (universal: Apple Silicon
    ```
 
    This copies the app to `/Applications`, removes the download quarantine flag, ad-hoc signs it locally, registers the native-messaging host, and opens the extension folder + `chrome://extensions`.
-3. If the extension isn't loaded yet, load the folder the script prints (`~/Library/Application Support/NexaDownloader/extension`) via **Load unpacked**, then run:
-
-   ```bash
-   bash install-release.sh --register-only
-   ```
+3. Load the folder the script prints (`~/Library/Application Support/NexaDownloader/extension`) via **Load unpacked**.
 
 4. Install YouTube helpers (optional, for streaming sites): `brew install yt-dlp ffmpeg`.
 
@@ -69,7 +65,7 @@ cd NexaDownloader
 bash bootstrap.sh
 ```
 
-`bootstrap.sh` checks for Xcode Command Line Tools, installs `yt-dlp` + `ffmpeg` via Homebrew when available, builds the app, installs it to `/Applications`, registers the native-messaging host, and opens the extension folder + `chrome://extensions`. After loading the extension on the first run, run `bash bootstrap.sh` once more so it can auto-detect the extension ID.
+`bootstrap.sh` checks for Xcode Command Line Tools, installs `yt-dlp` + `ffmpeg` via Homebrew when available, builds the app, installs it to `/Applications`, registers the native-messaging host, and opens the extension folder + `chrome://extensions`. Run it again after pulling changes.
 
 ### 1. Clone this repository on your Mac Studio or MacBook Pro
 
@@ -99,7 +95,7 @@ This produces `NexaDownloader.app` in the project folder.
 ```
 
 This copies the app to `/Applications`, attempts codesigning (if you have a signing identity),
-and registers the native-messaging host for Chrome and Edge.
+and registers the native-messaging host for Chrome, Edge and Brave.
 
 If you have a Developer ID, sign explicitly:
 
@@ -107,11 +103,7 @@ If you have a Developer ID, sign explicitly:
 ./install.sh --sign "Developer ID Application: Your Name (TEAMID)"
 ```
 
-To skip codesigning (local testing only):
-
-```bash
-./install.sh --no-sign
-```
+Without `--sign`, the app gets an ad-hoc signature, which is enough on your own Mac.
 
 ### 4. Load the browser extension
 
@@ -119,33 +111,17 @@ To skip codesigning (local testing only):
 2. Go to `chrome://extensions` (or `edge://extensions`).
 3. Enable **Developer mode** (top-right toggle).
 4. Click **Load unpacked** and select the `extension/` folder inside this project.
-5. Note the extension ID that appears.
-
-### 5. Wire the extension to the native host
-
-After the extension is loaded, re-run install so the native host trusts only your
-extension. The script auto-detects the extension ID from your Chrome/Edge profile:
-
-```bash
-./install.sh
-```
-
-If auto-detection fails, pass the ID shown on `chrome://extensions` explicitly:
-
-```bash
-./install.sh --fix-origin <EXTENSION_ID>
-```
-
-Then fully quit Chrome (⌘Q), reopen it, and reload the extension.
+The extension has a fixed ID, so there is nothing else to configure. After updating the code,
+click the extension's **Reload** button.
 
 ## How it works
 
 - `Sources/NexaDownloaderApp/` — the SwiftUI macOS app (main window, download list, settings, about, format picker).
-- `Sources/NexaDownloaderApp/DownloadEngine.swift` — the segmented downloader: HEAD request for content-length/range support,
-  then N parallel `URLSession` downloads to temp part-files, merged on completion.
-  Falls back to a single connection when the server doesn't support ranges.
-  Also includes `FormatOption`/yt-dlp format listing (`-F`) and format-specific downloads
-  with subtitles/audio for streaming sites.
+- `DownloadEngine.swift` — the download list: state, persistence, and starting/stopping transfers.
+- `HTTPTransfer.swift` — the segmented downloader. It asks for the first byte to learn the size and whether
+  the server supports ranges, then N connections write into one `.nexapart` file that is renamed when complete.
+  Without range support it uses a single connection.
+- `YtDlp.swift` — lists formats with yt-dlp and downloads the chosen ones, with progress and pause/resume.
 - `NativeMessagingHost` — a small stdio bridge. Chrome/Edge send it JSON; it launches
   the app via `nexadownload://download?url=...`.
 - `extension/` — Manifest V3 content script + background worker. The content script
@@ -155,7 +131,7 @@ Then fully quit Chrome (⌘Q), reopen it, and reload the extension.
 
 ## YouTube / streaming-site workflow
 
-1. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg (`brew install yt-dlp ffmpeg`) and set yt-dlp's path in Settings.
+1. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg (`brew install yt-dlp ffmpeg`) (found automatically).
 2. Open a YouTube (or Vimeo/Facebook/etc.) video page in Chrome/Edge.
 3. Click the floating **"Nexa"** button that appears top-right of the video.
 4. NexaDownloader opens and lists every available resolution (highest → lowest), audio
@@ -186,14 +162,13 @@ python3 scripts/generate_icons.py path/to/master-icon.png
 
 ## Limitations / notes
 
-- This is a day-one build. Some sites use DRM, HLS/DASH streaming, or bot detection that yt-dlp
-  or simple range requests can't handle. Those will fall back to a direct download or fail.
-- Segmented merging assumes the server supports HTTP `Range` requests and returns the full
-  `Content-Length`. Otherwise a single-connection download is used.
+- Some sites use DRM, require you to be signed in, or refuse automated downloads. Those fail with a message.
+- YouTube sometimes refuses requests from a network for a while ("confirm you're not a bot"). Wait and try again.
+- Pause/resume continues where it stopped if the server supports HTTP `Range` requests; otherwise it starts over.
 - The native messaging host and URL scheme work best when the app is codesigned; unsigned
   apps may be blocked by Chrome's native-messaging policy on some macOS versions.
 - YouTube "video" pages resolve through yt-dlp rather than a direct file link, and the
-  format picker only appears when **Use yt-dlp for streaming sites** is enabled in Settings.
+  format picker needs **Use yt-dlp for streaming sites** in Settings, which is on by default.
 
 ## License
 

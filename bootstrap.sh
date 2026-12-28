@@ -5,14 +5,13 @@
 #   bash bootstrap.sh                     # build, install, register host
 #   bash bootstrap.sh --rebuild           # force a clean Swift rebuild first
 #   bash bootstrap.sh --fix-origin <ID>   # register a specific extension ID
-#   bash bootstrap.sh --no-sign           # skip codesigning
 #
 # What it does:
 #   1. Checks for Xcode Command Line Tools (swift).
 #   2. Installs yt-dlp + ffmpeg with Homebrew if Homebrew is available.
 #   3. Builds NexaDownloader.app (make_app_bundle.sh).
-#   4. Installs it to /Applications and registers the Chrome/Edge native host
-#      (install.sh, which auto-detects your extension ID).
+#   4. Installs it to /Applications and registers the browser native host
+#      (install.sh).
 #   5. Opens the extension folder and chrome://extensions so you can load it.
 set -euo pipefail
 
@@ -52,15 +51,12 @@ else
   echo "      https://github.com/yt-dlp/yt-dlp   (or install Homebrew from https://brew.sh)"
 fi
 
-# 3. Build the app bundle
+# 3. Build the app bundle (incremental, so always up to date with the source)
 if [ "$REBUILD" -eq 1 ]; then
   echo "==> Cleaning previous build..."
-  rm -rf "$ROOT/.build" "$ROOT/NexaDownloader.app"
+  rm -rf "$ROOT/.build"
 fi
-if [ ! -d "$ROOT/NexaDownloader.app" ]; then
-  echo "==> Building NexaDownloader.app..."
-  bash "$ROOT/make_app_bundle.sh"
-fi
+bash "$ROOT/make_app_bundle.sh"
 
 # 4. Install + register native messaging host (forwards extra flags)
 if [ "${#PASS[@]}" -gt 0 ]; then
@@ -76,13 +72,4 @@ if [ -d "/Applications/Google Chrome.app" ]; then
 fi
 if [ -d "$EXT_DIR" ]; then
   open "$EXT_DIR" 2>/dev/null || true
-fi
-
-HOST_JSON="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexadownloader.host.json"
-if [ -f "$HOST_JSON" ] && grep -q "placeholder" "$HOST_JSON" 2>/dev/null; then
-  echo ""
-  echo "==> Almost done — load the extension in Chrome:"
-  echo "    chrome://extensions -> Developer mode -> Load unpacked ->"
-  echo "    $EXT_DIR"
-  echo "    Then run: bash bootstrap.sh --fix-origin <EXTENSION_ID>"
 fi

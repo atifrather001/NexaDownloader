@@ -2,16 +2,13 @@ import SwiftUI
 import Combine
 
 struct ContentView: View {
-    @StateObject private var manager = DownloadManager.shared
-    @State private var showingSettings = false
-    @State private var showingAbout = false
-    @State private var showingFormatPicker = false
+    @ObservedObject private var manager = DownloadManager.shared
 
     var body: some View {
         VStack(spacing: 0) {
             // Toolbar
-            HStack(spacing: 0) {
-                Button(action: { AddDownloadSheetCoordinator.shared.present() }) {
+            HStack(spacing: 14) {
+                Button(action: { manager.sheet = .add }) {
                     Label("Add Download", systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(.plain)
@@ -26,18 +23,19 @@ struct ContentView: View {
                     Text("Failed").tag(DownloadFilter.failed)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 260)
+                .labelsHidden()
+                .fixedSize()
 
                 Spacer(minLength: 0)
 
-                Button(action: { showingAbout = true }) {
+                Button(action: { manager.sheet = .about }) {
                     Label("About", systemImage: "info.circle.fill")
                 }
                 .buttonStyle(.plain)
                 .help("About NexaDownloader")
 
                 // Settings button — all the way to the right
-                Button(action: { showingSettings = true }) {
+                Button(action: { manager.sheet = .settings }) {
                     Label("Settings", systemImage: "gearshape.fill")
                 }
                 .buttonStyle(.plain)
@@ -53,19 +51,13 @@ struct ContentView: View {
             DownloadListView(manager: manager)
         }
         .frame(minWidth: 900, minHeight: 600)
-        .sheet(isPresented: $showingSettings) {
-            SettingsView()
-        }
-        .sheet(isPresented: $showingAbout) {
-            AboutView()
-        }
-        .sheet(isPresented: $showingFormatPicker) {
-            if let url = manager.formatPickerURL {
-                FormatPickerView(url: url)
+        .sheet(item: $manager.sheet) { sheet in
+            switch sheet {
+            case .add: AddDownloadView()
+            case .settings: SettingsView()
+            case .about: AboutView()
+            case .formats(let request): FormatPickerView(request: request)
             }
-        }
-        .onChange(of: manager.formatPickerURL) { newValue in
-            showingFormatPicker = newValue != nil
         }
     }
 }

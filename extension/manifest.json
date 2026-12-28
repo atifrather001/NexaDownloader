@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "NexaDownloader",
-  "version": "1.3",
+  "version": "1.4",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzXj4wqQF8Kj1DwgaWtWBb0Z9p5qPmucOGF9TmEyFZSLBtr5BkckacD7fo1+G2wUrPmy6x47PIxLSYnBJFLjTrpWaNiyOeqMZR6CtarkzB3A1gn7gvcoQdRTGW7TZRvx2csNdM4BQ/SH6MtKUO6+L0nVMXKTEj+TFUW9ngPHtf1/EO11L/BCJSopG4VzlFNX+BxjwntkdUiljrOvW5Uf6lLOe5qV9bgXqiwC4F09Go2Lr6CmhWrqE4rbIvqO/dUuCUwj5r+RX2iVpQ0llO+mKqm0u5U1QwIhivJHzlq6lUykTWuOuYIg1kw3Z9yluf1p4g5k1uOWw+P1MlW/ZhZXS0QIDAQAB",
   "description": "Send download links from the browser to NexaDownloader on macOS.",
   "icons": {
     "16": "icons/icon16.png",

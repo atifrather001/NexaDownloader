@@ -68,7 +68,7 @@ struct DownloadRowView: View {
                     Text(item.formattedSize)
                         .font(.subheadline)
                         .monospacedDigit()
-                    if item.totalBytes > 0 {
+                    if item.status == .downloading {
                         Text(item.formattedSpeed)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -92,11 +92,11 @@ struct DownloadRowView: View {
 
             // Controls
             HStack(spacing: 8) {
-                Button(item.isPausable ? "Pause" : "Resume") {
+                Button(item.isPausable ? "Pause" : item.isFailed ? "Retry" : "Resume") {
                     item.isPausable ? manager.pause(item) : manager.resume(item)
                 }
                 .buttonStyle(.bordered)
-                .disabled(!item.isControllable)
+                .disabled(!item.isPausable && !item.canResume)
 
                 Button("Cancel") {
                     manager.cancel(item)
@@ -122,13 +122,14 @@ struct DownloadRowView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
-            Button(item.isPausable ? "Pause" : "Resume") {
+            Button(item.isPausable ? "Pause" : item.isFailed ? "Retry" : "Resume") {
                 item.isPausable ? manager.pause(item) : manager.resume(item)
             }
             Button("Cancel") { manager.cancel(item) }
             Divider()
             Button("Reveal in Finder") { manager.revealInFinder(item) }
             Button("Copy URL") {
+                NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(item.url.absoluteString, forType: .string)
             }
             Divider()

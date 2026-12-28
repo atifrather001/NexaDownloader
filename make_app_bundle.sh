@@ -84,9 +84,4 @@ fi
 echo "APPL????" > "$CONTENTS/PkgInfo"
 
 echo "==> Done: $APP_ROOT"
-echo ""
-echo "Next steps:"
-echo "  1. Codesign the bundle (required for native messaging host & URL scheme):"
-echo "     codesign -s \"<Your Developer ID>\" --deep --force --entitlements Resources/Entitlements.plist \"$APP_ROOT\""
-echo "  2. Move it to /Applications"
-echo "  3. Run ./install.sh to register the browser native-messaging host"
+echo "    Run ./install.sh to install it and connect the browsers."

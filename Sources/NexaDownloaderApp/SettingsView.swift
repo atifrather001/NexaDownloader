@@ -73,7 +73,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(!useYtDlp)
-                    Text("When enabled, NexaDownloader uses yt-dlp to resolve direct media URLs from YouTube and other streaming sites before downloading.")
+                    Text("When enabled, NexaDownloader uses yt-dlp to download from YouTube and other streaming sites, and asks which quality you want.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -113,7 +113,6 @@ struct SettingsView: View {
         manager.useYtDlp = useYtDlp
         manager.ytDlpPath = ytDlpPath
         manager.maxSpeedKBps = maxSpeed.isEmpty ? nil : Int(maxSpeed)
-        manager.savePreferences()
     }
 }
 
@@ -126,7 +125,7 @@ struct AboutView: View {
                 .frame(width: 168, height: 168)
 
             Text("NexaDownloader").font(.largeTitle).bold()
-            Text("Version 1.0.0").font(.subheadline).foregroundStyle(.secondary)
+            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")").font(.subheadline).foregroundStyle(.secondary)
             Divider()
             Text("An original macOS download manager for Intel and Apple Silicon Macs.")
                 .multilineTextAlignment(.center)

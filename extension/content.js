@@ -39,12 +39,13 @@
     }, 4000);
   }
 
-  function send(url) {
+  function send(url, kind) {
     try {
       chrome.runtime.sendMessage(
         {
           action: "download",
           url: url,
+          kind: kind, // "link" (file), "video" (direct video file) or "page" (needs yt-dlp)
           referrer: pageUrl(),
           title: document.title,
           segments: 8
@@ -121,8 +122,9 @@
           const src = video.currentSrc || video.src || "";
           // Blob/MSE sources (YouTube etc.) are not direct files: hand the
           // page URL to the app so yt-dlp can resolve the real formats.
-          const url = /^https?:/i.test(src) ? src : pageUrl();
-          send(url);
+          const direct = /^https?:/i.test(src) && !/\.(m3u8|mpd)(\?|#|$)/i.test(src);
+          if (direct) send(src, "video");
+          else send(pageUrl(), "page");
         });
         overlayLayer.appendChild(btn);
         videoButtons.set(video, btn);
@@ -181,7 +183,7 @@
       btn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        send(a.href);
+        send(a.href, "link");
       });
       a.insertAdjacentElement("afterend", btn);
     },

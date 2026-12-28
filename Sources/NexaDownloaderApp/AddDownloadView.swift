@@ -7,7 +7,6 @@ struct AddDownloadView: View {
     @State private var url = ""
     @State private var savePath = ""
     @State private var segments = 8
-    @State private var isAdding = false
     @State private var errorMessage = ""
 
     var body: some View {
@@ -59,31 +58,26 @@ struct AddDownloadView: View {
                     addDownload()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(url.isEmpty || isAdding)
+                .keyboardShortcut(.defaultAction)
+                .disabled(url.isEmpty)
             }
         }
         .padding(24)
         .frame(width: 460)
         .onAppear {
-            savePath = DownloadManager.shared.defaultDownloadsFolder.path
+            savePath = manager.defaultDownloadsFolder.path
+            segments = manager.defaultSegmentCount
         }
     }
 
     private func addDownload() {
-        guard let urlObj = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
-              urlObj.scheme != nil else {
-            errorMessage = "Please enter a valid URL."
+        guard let link = DownloadManager.webURL(from: url) else {
+            errorMessage = "Please enter a valid web address, starting with https:// or http://."
             return
         }
-        isAdding = true
-        manager.add(url: urlObj, savePath: savePath.isEmpty ? nil : savePath, segmentCount: segments) { result in
-            isAdding = false
-            switch result {
-            case .success:
-                dismiss()
-            case .failure(let err):
-                errorMessage = err.localizedDescription
-            }
-        }
+        let path = (savePath as NSString).expandingTildeInPath
+        let folder = path.isEmpty ? manager.defaultDownloadsFolder : URL(fileURLWithPath: path, isDirectory: true)
+        manager.sheet = nil // replaced by the format picker if this is a video page
+        manager.add(url: link, folder: folder, segmentCount: segments)
     }
 }

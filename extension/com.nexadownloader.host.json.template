@@ -1,9 +1,0 @@
-{
-  "name": "com.nexadownloader.host",
-  "description": "NexaDownloader native messaging host for macOS",
-  "path": "@@HOST_PATH@@",
-  "type": "stdio",
-  "allowed_origins": [
-    "@@EXTENSION_ORIGIN@@"
-  ]
-}
