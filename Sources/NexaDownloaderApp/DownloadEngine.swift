@@ -163,6 +163,8 @@ enum TransferEvent {
     case finishing
     case finished(URL)
     case failed(String)
+    /// The link led to a web page instead of a file.
+    case webPage
 }
 
 protocol Transfer: AnyObject {
@@ -309,11 +311,12 @@ final class DownloadManager: ObservableObject {
         }
     }
 
+    /// Downloads whose progress is shown by the menu in the browser.
+    private var startedFromMenu: Set<UUID> = []
     private var transfers: [UUID: Transfer] = [:]
     private let saveQueue = DispatchQueue(label: "com.nexadownloader.save")
     private var ticker: Timer?
     private var lastBytes: [UUID: Int64] = [:]
-    private var ticks = 0
 
     private init() {
         RateLimiter.shared.setLimit(kbps: Preferences.shared.maxSpeedKBps)
@@ -336,25 +339,42 @@ final class DownloadManager: ObservableObject {
     }
 
     // MARK: - Adding downloads
+    /// nexadownload://cancel?id=…, or
     /// nexadownload://download?url=…&kind=link|video|page&media=…&title=…&referrer=…&segments=…
     func addFromNexaURL(_ nexaURL: URL) {
         let query = URLComponents(url: nexaURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? {
             query.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 }
         }
+        let id = value("id").flatMap(UUID.init)
+        if nexaURL.host == "cancel" {
+            if let item = items.first(where: { $0.id == id }) { cancel(item) }
+            return
+        }
         guard let string = value("url"), let url = Self.webURL(from: string) else { return }
+        if let id, items.contains(where: { $0.id == id }) { return }
         let kind = value("kind")
+        // Formats already chosen in the browser.
+        if let format = value("format") {
+            guard let job = YtDlpJob(format: format, suffix: value("suffix") ?? "video",
+                                     title: value("title") ?? "video", fixedTitle: value("fixedTitle"),
+                                     subtitle: value("subtitle"), hasVideo: value("hasVideo") != "false",
+                                     expectedBytes: value("size").flatMap(Int64.init),
+                                     referrer: value("referrer")) else { return }
+            add(url: url, folder: defaultDownloadsFolder, job: job, id: id)
+            return
+        }
         add(url: url, folder: defaultDownloadsFolder,
             segmentCount: value("segments").flatMap(Int.init) ?? defaultSegmentCount,
             referrer: value("referrer"),
             title: kind == "link" ? nil : value("title"),
             isVideoPage: kind == "page",
-            media: value("media").flatMap(Self.webURL))
+            media: value("media").flatMap(Self.webURL), id: id)
     }
 
     /// Direct links start immediately; video pages open the format picker first.
     func add(url: URL, folder: URL, segmentCount: Int, referrer: String? = nil,
-             title: String? = nil, isVideoPage: Bool = false, media: URL? = nil) {
+             title: String? = nil, isVideoPage: Bool = false, media: URL? = nil, id: UUID? = nil) {
         if isVideoPage || Self.isStreamingPage(url) {
             if useYtDlp {
                 sheet = .formats(FormatRequest(url: url, folder: folder, referrer: referrer,
@@ -368,16 +388,17 @@ final class DownloadManager: ObservableObject {
             }
             return
         }
-        let item = DownloadItem(url: url, folder: folder, segmentCount: segmentCount)
+        let item = DownloadItem(id: id ?? UUID(), url: url, folder: folder, segmentCount: segmentCount)
         item.referrer = referrer
         item.title = title
+        if id != nil { startedFromMenu.insert(item.id) }
         items.append(item)
         begin(item)
     }
 
-    /// Start a streaming-site download with the formats chosen in the picker.
-    func add(url: URL, folder: URL, job: YtDlpJob) {
-        let item = DownloadItem(url: url, folder: folder, segmentCount: 1)
+    /// Start a streaming-site download with the formats the user chose.
+    func add(url: URL, folder: URL, job: YtDlpJob, id: UUID? = nil) {
+        let item = DownloadItem(id: id ?? UUID(), url: url, folder: folder, segmentCount: 1)
         item.ytDlpJob = job
         item.filename = sanitizedFilename(job.title)
         items.append(item)
@@ -499,6 +520,19 @@ final class DownloadManager: ObservableObject {
             if let size { item.totalBytes = size; item.downloadedBytes = size }
             if item.ytDlpJob != nil { try? FileManager.default.removeItem(at: ytDlpTempFolder(for: item)) }
             setStatus(.completed, for: item)
+        case .webPage:
+            stopTransfer(for: item)
+            if useYtDlp && !startedFromMenu.contains(item.id) {
+                // Look for the video on that page instead.
+                items.removeAll { $0.id == item.id }
+                saveDownloads()
+                sheet = .formats(FormatRequest(url: item.url, folder: item.folder, referrer: item.referrer))
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            } else {
+                // The extension recognises this text and shows the page's formats.
+                item.error = "This link is a web page, not a file."
+                setStatus(.failed, for: item)
+            }
         case .failed(let message):
             stopTransfer(for: item)
             item.error = message
@@ -538,8 +572,8 @@ final class DownloadManager: ObservableObject {
             if item.speedBytesPerSecond != delta { item.speedBytesPerSecond = delta }
         }
         lastBytes = current
-        ticks += 1
-        if !current.isEmpty && ticks % 5 == 0 { saveDownloads() }
+        // The menu in the browser reads progress from the saved list.
+        if !current.isEmpty { saveDownloads() }
     }
 
     // MARK: - Persistence

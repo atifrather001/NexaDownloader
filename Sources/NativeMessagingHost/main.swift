@@ -1,27 +1,15 @@
-// NativeMessagingHost.swift
-// Bridge between the Chrome/Edge extension and NexaDownloader.
-// Reads length-prefixed JSON messages from stdin, writes responses to stdout.
-// On a download request it launches NexaDownloader via a custom URL scheme
-// (nexadownload://download?url=...).
+// NativeMessagingHost
+// Bridge between the browser extension and NexaDownloader. Reads length-prefixed
+// JSON messages from stdin and answers each one, in order, on stdout:
+//   formats   list the qualities of a video page
+//   download  start a download in the app (nexadownload://download?…)
+//   status    progress of a download, from the app's saved list
+//   cancel    cancel a download
+//   reveal    show a finished file in Finder
 
 import Foundation
 
-let kScheme = "nexadownload"
-
-struct NativeMessage: Decodable {
-    let action: String
-    let url: String?
-    let referrer: String?
-    let title: String?
-    let kind: String?      // "link", "video" or "page"
-    let media: String?     // stream seen on a "page"
-    let segments: Int?
-}
-
-struct NativeResponse: Encodable {
-    let ok: Bool
-    let message: String
-}
+typealias Message = [String: Any]
 
 func readExactly(_ handle: FileHandle, count: Int) -> Data? {
     var data = Data()
@@ -48,70 +36,111 @@ func writeMessage(_ data: Data, to handle: FileHandle) {
     handle.write(Data(bytes: &length, count: 4) + data)
 }
 
-func sendResponse(_ ok: Bool, _ message: String, to handle: FileHandle) {
-    let resp = NativeResponse(ok: ok, message: message)
-    if let json = try? JSONEncoder().encode(resp) {
-        writeMessage(json, to: handle)
+func reply(_ message: Message) {
+    if let json = try? JSONSerialization.data(withJSONObject: message) {
+        writeMessage(json, to: FileHandle.standardOutput)
     }
 }
 
-func handleMessage(_ data: Data, to handle: FileHandle) {
-    guard let msg = try? JSONDecoder().decode(NativeMessage.self, from: data) else {
-        sendResponse(false, "Invalid message", to: handle)
-        return
-    }
-    guard let urlString = msg.url, let url = URL(string: urlString),
-          ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-        sendResponse(false, "Missing or invalid url", to: handle)
-        return
-    }
+func fail(_ message: String) { reply(["ok": false, "message": message]) }
 
+/// NexaDownloader.app, which this program is part of.
+let appURL: URL? = {
+    let app = Bundle.main.executableURL?.resolvingSymlinksInPath()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    return app?.pathExtension == "app" ? app : nil
+}()
+
+/// Runs a program and returns its output. Its output must never go to our own
+/// stdout: that is the channel to the browser.
+func run(_ path: String, _ arguments: [String]) -> (status: Int32, output: Data)? {
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = pipe
+    guard (try? process.run()) != nil else { return nil }
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (process.terminationStatus, output)
+}
+
+func isWebURL(_ value: Any?) -> Bool {
+    guard let string = value as? String, let url = URL(string: string) else { return false }
+    return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+}
+
+/// Sends a nexadownload:// link to the app without bringing it to the front.
+func openInApp(_ action: String, _ fields: Message) -> Bool {
     var components = URLComponents()
-    components.scheme = kScheme
-    components.host = "download"
-    var items: [URLQueryItem] = [URLQueryItem(name: "url", value: urlString)]
-    if let referrer = msg.referrer { items.append(URLQueryItem(name: "referrer", value: referrer)) }
-    if let title = msg.title { items.append(URLQueryItem(name: "title", value: title)) }
-    if let kind = msg.kind { items.append(URLQueryItem(name: "kind", value: kind)) }
-    if let media = msg.media { items.append(URLQueryItem(name: "media", value: media)) }
-    if let segments = msg.segments { items.append(URLQueryItem(name: "segments", value: String(segments))) }
-    components.queryItems = items
-
-    guard let nexaURL = components.url else {
-        sendResponse(false, "Failed to build nexadownload URL", to: handle)
-        return
-    }
-
-    // Launch / bring forward NexaDownloader so it handles the URL.
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    task.arguments = [nexaURL.absoluteString]
-    // This program lives inside NexaDownloader.app; open the link with that copy.
-    if let app = Bundle.main.executableURL?.resolvingSymlinksInPath()
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent(),
-       app.pathExtension == "app" {
-        task.arguments = ["-a", app.path, nexaURL.absoluteString]
-    }
-    // `open` must not write to stdout: that is the channel to the browser.
-    task.standardOutput = FileHandle.nullDevice
-    do {
-        try task.run()
-        task.waitUntilExit()
-        if task.terminationStatus == 0 {
-            sendResponse(true, "Sent to NexaDownloader", to: handle)
-        } else {
-            sendResponse(false, "Could not open NexaDownloader. Is it installed in Applications?", to: handle)
+    components.scheme = "nexadownload"
+    components.host = action
+    components.queryItems = fields.sorted { $0.key < $1.key }.compactMap { key, value in
+        switch value {
+        case let string as String: return URLQueryItem(name: key, value: string)
+        case let number as NSNumber:
+            let isBool = CFGetTypeID(number) == CFBooleanGetTypeID()
+            return URLQueryItem(name: key, value: isBool ? (number.boolValue ? "true" : "false") : number.stringValue)
+        default: return nil
         }
-    } catch {
-        sendResponse(false, "Failed to launch NexaDownloader: \(error.localizedDescription)", to: handle)
+    }
+    guard let url = components.url else { return false }
+    var arguments = ["-g", "-j"]
+    if let appURL { arguments += ["-a", appURL.path] }
+    return run("/usr/bin/open", arguments + [url.absoluteString])?.status == 0
+}
+
+func savedDownload(_ id: Any?) -> Message? {
+    guard let id = id as? String else { return nil }
+    let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("com.nexadownloader/downloads.json")
+    guard let data = try? Data(contentsOf: file),
+          let list = try? JSONSerialization.jsonObject(with: data) as? [Message] else { return nil }
+    return list.first { ($0["id"] as? String)?.caseInsensitiveCompare(id) == .orderedSame }
+}
+
+func handle(_ message: Message) {
+    switch message["action"] as? String {
+    case "formats":
+        guard isWebURL(message["url"]) else { return fail("Missing or invalid url") }
+        guard let app = appURL?.appendingPathComponent("Contents/MacOS/NexaDownloader").path,
+              let json = try? JSONSerialization.data(withJSONObject: message),
+              let result = run(app, ["--formats", String(decoding: json, as: UTF8.self)]),
+              let formats = try? JSONSerialization.jsonObject(with: result.output) as? Message else {
+            return fail("Could not read the video's formats.")
+        }
+        reply(formats)
+    case "download":
+        guard isWebURL(message["url"]) else { return fail("Missing or invalid url") }
+        if openInApp("download", message.filter { $0.key != "action" }) {
+            reply(["ok": true, "id": message["id"] ?? ""])
+        } else {
+            fail("Could not open NexaDownloader. Is it installed in Applications?")
+        }
+    case "status":
+        guard let item = savedDownload(message["id"]) else { return reply(["ok": true, "status": "unknown"]) }
+        var status: Message = ["ok": true]
+        for key in ["status", "error", "filename", "downloadedBytes", "totalBytes"] { status[key] = item[key] }
+        if let url = (item["destinationURL"] as? String).flatMap(URL.init(string:)) {
+            status["filename"] = url.lastPathComponent
+        }
+        reply(status)
+    case "cancel":
+        reply(["ok": openInApp("cancel", ["id": message["id"] ?? ""])])
+    case "reveal":
+        guard let url = (savedDownload(message["id"])?["destinationURL"] as? String).flatMap(URL.init(string:)),
+              run("/usr/bin/open", ["-R", url.path])?.status == 0 else { return fail("The file is no longer there.") }
+        reply(["ok": true])
+    default:
+        fail("Unknown action")
     }
 }
 
-let stdin = FileHandle.standardInput
-let stdout = FileHandle.standardOutput
-
-// Keep the process alive reading messages until stdin closes.
-while true {
-    guard let msg = readMessage(from: stdin) else { break }
-    handleMessage(msg, to: stdout)
+// Answer messages until the browser closes the channel.
+while let data = readMessage(from: FileHandle.standardInput) {
+    if let message = try? JSONSerialization.jsonObject(with: data) as? Message {
+        handle(message)
+    } else {
+        fail("Invalid message")
+    }
 }

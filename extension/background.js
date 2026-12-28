@@ -1,51 +1,35 @@
 // background.js
-// Receives download requests from content scripts and forwards them to the
-// NexaDownloader native messaging host, which launches the Mac app via
-// nexadownload://download?url=...
-//
-// Errors are always reported back to the content script so the page can show
-// a toast explaining what went wrong (host not registered, app not installed,
-// extension ID mismatch, etc.).
+// Connects a page's Nexa menu to the NexaDownloader native messaging host.
+// One host process serves one menu and ends when the menu or the page closes.
+// Every request gets exactly one answer, in order; problems such as a missing
+// app are answered as { ok: false, message }.
 
 const HOST = "com.nexadownloader.host";
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || msg.action !== "download") return;
+chrome.runtime.onConnect.addListener((page) => {
+  if (page.name !== "nexa") return;
+  const native = chrome.runtime.connectNative(HOST);
 
-  let responded = false;
-  function finish(ok, message) {
-    if (responded) return;
-    responded = true;
-    sendResponse({ ok: ok, message: message });
-  }
-
-  try {
-    const port = chrome.runtime.connectNative(HOST);
-
-    port.onMessage.addListener((resp) => {
-      finish(
-        !!(resp && resp.ok),
-        (resp && resp.message) || "Sent to NexaDownloader"
-      );
-      try { port.disconnect(); } catch (_) {}
+  native.onMessage.addListener((response) => page.postMessage(response));
+  native.onDisconnect.addListener(() => {
+    const error = chrome.runtime.lastError;
+    page.postMessage({
+      ok: false,
+      closed: true,
+      message: (error && error.message) || "NexaDownloader stopped responding."
     });
+    page.disconnect();
+  });
+  page.onDisconnect.addListener(() => native.disconnect());
 
-    port.onDisconnect.addListener(() => {
-      const err = chrome.runtime.lastError;
-      finish(
-        false,
-        err
-          ? err.message || "Native host disconnected"
-          : "Native host disconnected without a response"
-      );
-    });
-
-    // The tab's title: an embedded player's own title is rarely useful.
-    const title = (sender.tab && sender.tab.title) || msg.title;
-    port.postMessage({ ...msg, title });
-  } catch (e) {
-    finish(false, e && e.message ? e.message : String(e));
-  }
-
-  return true; // keep the message channel open for the async response
+  page.onMessage.addListener((request) => {
+    const message = { ...request };
+    if (message.action === "formats" || (message.action === "download" && !message.format)) {
+      // The tab's title: an embedded player's own title is rarely useful.
+      const tab = page.sender.tab;
+      message.title = (tab && tab.title) || message.title;
+    }
+    if (message.action === "download") message.id = crypto.randomUUID();
+    native.postMessage(message);
+  });
 });

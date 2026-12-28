@@ -15,7 +15,7 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 
 - **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), each writing into its own part of the file.
 - **Pause / resume / cancel** individual or all downloads.
-- **Browser integration**: Chrome/Edge extension injects a floating **"Nexa" button** over video elements on any site (top-right of the video), plus small **"Nexa"** buttons next to direct downloadable file links (`.mp4`, `.zip`, `.pdf`, …). Clicking sends the link to the Mac app; video pages open the format-picker window.
+- **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
 - **YouTube & streaming sites**: when a video page is detected, NexaDownloader uses yt-dlp to list **all available formats** and lets you pick:
   - **Video resolutions**, ordered highest → lowest (1080p, 720p, 480p, …)
@@ -127,16 +127,15 @@ click the extension's **Reload** button.
   the app via `nexadownload://download?url=...`.
 - `extension/` — Manifest V3 content script + background worker. The content script
   injects a floating **"Nexa" button** over `<video>` elements (top-right of the video).
-  Clicking sends the video URL to the Mac app, which opens the **FormatPickerView**
-  so you can choose resolution (high→low), audio, and SRT subtitles before downloading.
+  Clicking opens a menu under the button. The native host fills it by running
+  `NexaDownloader --formats`, passes your choice to the app, and reports progress.
 
 ## YouTube / streaming-site workflow
 
 1. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg (`brew install yt-dlp ffmpeg`) (found automatically).
 2. Open a YouTube (or Vimeo/Facebook/etc.) video page in Chrome/Edge.
 3. Click the floating **"Nexa"** button that appears top-right of the video.
-4. NexaDownloader opens and lists every available resolution (highest → lowest), audio
-   track, and subtitle language. Pick your choices and click **Download**.
+4. Pick a resolution (or audio only) from the menu under the button.
 5. yt-dlp fetches and merges video + audio + subtitles into your Downloads folder.
 
 ## About screen

@@ -113,6 +113,22 @@ struct YtDlpJob: Codable {
     /// Name to use instead of yt-dlp's, which for a bare stream is just "master" or "index".
     let fixedTitle: String?
 
+    /// A job chosen in the browser's menu. The values arrive in a URL that any
+    /// program could open, so they must not look like command-line options.
+    init?(format: String, suffix: String, title: String, fixedTitle: String?, subtitle: String?,
+          hasVideo: Bool, expectedBytes: Int64?, referrer: String?) {
+        func isSafe(_ s: String) -> Bool { !s.isEmpty && s.count <= 200 && !s.hasPrefix("-") }
+        guard isSafe(format), isSafe(suffix), subtitle.map(isSafe) ?? true else { return nil }
+        formatSelector = format
+        filenameSuffix = suffix
+        self.title = title
+        self.fixedTitle = fixedTitle
+        subtitleLanguage = subtitle
+        self.hasVideo = hasVideo
+        self.expectedBytes = expectedBytes
+        self.referrer = referrer
+    }
+
     init(info: MediaInfo, video: FormatOption?, audio: FormatOption?, subtitle: FormatOption?,
          referrer: String? = nil, fixedTitle: String? = nil) {
         self.referrer = referrer
@@ -251,7 +267,8 @@ enum YtDlp {
             guard let id = format["format_id"] as? String, format["ext"] as? String != "mhtml" else { continue }
             let ext = format["ext"] as? String ?? ""
             let vcodec = codec(format, "vcodec"), acodec = codec(format, "acodec")
-            let height = (format["height"] as? NSNumber)?.intValue
+            // "1080p" means the shorter side, which for upright videos is the width.
+            let height = [format["width"], format["height"]].compactMap { ($0 as? NSNumber)?.intValue }.min()
 
             if vcodec == "none" {
                 guard acodec != "none", !id.hasSuffix("-drc") else { continue }
@@ -332,8 +349,8 @@ final class YtDlpTransfer: Transfer {
         }
         var args = YtDlp.commonArguments(for: url) + YtDlp.refererArguments(job.referrer)
         // "%" is special in yt-dlp's file name template.
-        let name = job.fixedTitle.map { sanitizedFilename($0).replacingOccurrences(of: "%", with: "%%") }
-            ?? "%(title).150B"
+        func literal(_ s: String) -> String { sanitizedFilename(s).replacingOccurrences(of: "%", with: "%%") }
+        let name = job.fixedTitle.map(literal) ?? "%(title).150B"
         args += ["-f", job.formatSelector, "--merge-output-format", "mp4/mkv"]
         if let language = job.subtitleLanguage {
             args += ["--write-subs", "--write-auto-subs", "--sub-langs", language, "--convert-subs", "srt"]
@@ -341,7 +358,7 @@ final class YtDlpTransfer: Transfer {
         }
         if let maxSpeedKBps { args += ["--limit-rate", "\(maxSpeedKBps)K"] }
         args += ["-P", "home:\(folder.path)", "-P", "temp:\(tempFolder.path)",
-                 "-o", "\(name) (\(job.filenameSuffix)).%(ext)s",
+                 "-o", "\(name) (\(literal(job.filenameSuffix))).%(ext)s",
                  "--quiet", "--progress", "--newline",
                  "--progress-template",
                  "download:NEXA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",

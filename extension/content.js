@@ -38,60 +38,290 @@
     return (here || streams[streams.length - 1] || {}).url;
   }
 
-  function showToast(text, isError) {
-    let toast = document.getElementById("nexa-toast");
-    if (!toast) {
-      toast = document.createElement("div");
-      toast.id = "nexa-toast";
-      toast.style.cssText =
-        "position:fixed;right:16px;bottom:16px;z-index:2147483647;" +
-        "padding:10px 14px;border-radius:8px;color:#fff;font-size:13px;" +
-        "font-family:-apple-system,BlinkMacSystemFont,sans-serif;" +
-        "box-shadow:0 4px 16px rgba(0,0,0,0.35);max-width:420px;" +
-        "transition:opacity .25s ease;pointer-events:none;";
-      (document.body || document.documentElement).appendChild(toast);
+  // ---- The menu under a Nexa button -------------------------------------
+
+  const MENU_CSS = `
+    :host { all: initial; }
+    .menu { position: fixed; width: 290px; box-sizing: border-box; pointer-events: auto;
+      display: flex; flex-direction: column; overflow: hidden; background: #fff; color: #1b1b1b;
+      border: 1px solid #c8ccd1; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.35);
+      font: 13px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
+    .head { display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 12px; border-bottom: 1px solid #e3e6e9; }
+    .title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+    button:focus-visible, select:focus-visible { outline: 2px solid #0078d4; outline-offset: -2px; }
+    .close { width: 24px; height: 24px; border-radius: 4px; font-size: 16px; line-height: 1; }
+    .close:hover { background: #e8ebee; }
+    .list { overflow-y: auto; padding: 4px 0; }
+    .row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 12px; text-align: left; }
+    .row:hover, .row:focus-visible { background: #0078d4; color: #fff; }
+    .label { font-weight: 600; }
+    .detail { flex: 1; opacity: .7; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .size { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #e3e6e9; }
+    select { flex: 1; min-width: 0; font: inherit; color: inherit; background: #fff; border: 1px solid #c8ccd1; border-radius: 4px; padding: 2px; }
+    .body { padding: 12px; overflow-y: auto; overflow-wrap: anywhere; }
+    .error { color: #b3261e; }
+    .track { height: 6px; margin: 8px 0; border-radius: 3px; overflow: hidden; background: #e3e6e9; }
+    .bar { height: 100%; width: 0; background: #0078d4; transition: width .3s; }
+    .wait .bar { width: 30%; animation: slide 1.2s infinite ease-in-out; }
+    @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    .action { padding: 4px 10px; border: 1px solid #c8ccd1; border-radius: 5px; }
+    .action:hover { background: #eef1f4; }
+    @media (prefers-color-scheme: dark) {
+      .menu { background: #26282b; color: #eceef0; border-color: #4a4e53; }
+      .head, .foot { border-color: #3a3d41; }
+      select { background: #323539; border-color: #4a4e53; }
+      .close:hover, .action:hover { background: #3a3d41; }
+      .action { border-color: #5a5f65; }
+      .track { background: #45494e; }
+      .error { color: #ff8a80; }
     }
-    toast.textContent = text;
-    toast.style.background = isError ? "#b91c1c" : "#166534";
-    toast.style.opacity = "1";
-    clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => {
-      toast.style.opacity = "0";
-    }, 4000);
+    @media (prefers-reduced-motion: reduce) { .wait .bar { animation: none; width: 100%; opacity: .5; } .bar { transition: none; } }
+  `;
+
+  // Built without innerHTML: sites such as YouTube forbid it.
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
-  function send(url, kind, media) {
-    try {
-      chrome.runtime.sendMessage(
-        {
-          action: "download",
-          url: url,
-          kind: kind, // "link" (file), "video" (direct video file) or "page" (needs yt-dlp)
-          media: media, // stream the page is playing, for sites yt-dlp doesn't know
-          // Inside an embedded player, the page around it is what the site expects.
-          referrer: kind === "page" && window !== window.top ? document.referrer : pageUrl(),
-          title: document.title,
-          segments: 8
-        },
-        (response) => {
-          const runtimeError = chrome.runtime.lastError;
-          if (runtimeError) {
-            showToast("NexaDownloader: " + runtimeError.message, true);
-            return;
-          }
-          if (response && response.ok) {
-            showToast("Sent to NexaDownloader");
-          } else {
-            showToast(
-              "NexaDownloader: " + ((response && response.message) || "no response"),
-              true
-            );
-          }
-        }
-      );
-    } catch (e) {
-      showToast("NexaDownloader: " + (e && e.message ? e.message : String(e)), true);
+  function formatBytes(bytes) {
+    if (!bytes) return "";
+    const units = ["B", "KB", "MB", "GB"];
+    let i = 0;
+    while (bytes >= 1000 && i < units.length - 1) { bytes /= 1000; i++; }
+    return bytes.toFixed(bytes < 10 && i > 1 ? 1 : 0) + " " + units[i];
+  }
+
+  let openMenu = null;
+
+  class Menu {
+    constructor(anchor) {
+      if (openMenu) openMenu.close();
+      openMenu = this;
+      this.anchor = anchor;
+      this.waiting = []; // resolvers of unanswered requests, oldest first
+      this.host = el("div");
+      const root = this.host.attachShadow({ mode: "open" });
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(MENU_CSS);
+      root.adoptedStyleSheets = [sheet];
+      this.box = el("div", "menu");
+      this.box.setAttribute("role", "dialog");
+      this.box.setAttribute("aria-label", "NexaDownloader");
+      root.appendChild(this.box);
+      // Keep clicks and shortcuts from reaching the page's player.
+      for (const type of ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keyup"]) {
+        this.host.addEventListener(type, (e) => e.stopPropagation());
+      }
+      this.host.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") this.close();
+        e.stopPropagation();
+      });
+      overlayLayer.appendChild(this.host);
     }
+
+    request(message) {
+      return new Promise((resolve) => {
+        if (this.closed) return;
+        try {
+          if (!this.port) {
+            this.port = chrome.runtime.connect({ name: "nexa" });
+            this.port.onMessage.addListener((response) => {
+              if (response.closed) {
+                this.port = null;
+                this.waiting.splice(0).forEach((done) => done(response));
+              } else {
+                const done = this.waiting.shift();
+                if (done) done(response);
+              }
+            });
+          }
+          this.waiting.push(resolve);
+          this.port.postMessage(message);
+        } catch (_) {
+          // The extension was updated after this page was opened.
+          resolve({ ok: false, message: "Reload this page to use the updated NexaDownloader extension." });
+        }
+      });
+    }
+
+    close() {
+      this.closed = true;
+      clearTimeout(this.timer);
+      if (this.port) this.port.disconnect();
+      this.host.remove();
+      if (openMenu === this) openMenu = null;
+    }
+
+    place() {
+      if (!this.anchor.isConnected) return this.close();
+      const a = this.anchor.getBoundingClientRect();
+      const below = window.innerHeight - a.bottom - 12;
+      const above = a.top - 12;
+      const up = below < 200 && above > below;
+      this.box.style.maxHeight = Math.max(Math.min(up ? above : below, 420), 100) + "px";
+      this.box.style.left = Math.max(Math.min(a.right, window.innerWidth - 8) - 290, 8) + "px";
+      this.box.style.top = up ? "auto" : a.bottom + 4 + "px";
+      this.box.style.bottom = up ? window.innerHeight - a.top + 4 + "px" : "auto";
+    }
+
+    show(title, ...parts) {
+      const head = el("div", "head");
+      const name = el("div", "title", title);
+      name.title = title;
+      const close = el("button", "close", "×");
+      close.setAttribute("aria-label", "Close");
+      close.addEventListener("click", () => this.close());
+      head.append(name, close);
+      this.box.replaceChildren(head, ...parts);
+      this.place();
+    }
+
+    showError(message) {
+      this.busy = false;
+      this.show("NexaDownloader", el("div", "body error", message));
+    }
+
+    async chooseFormat(page) {
+      const body = el("div", "body wait", "Finding available qualities…");
+      const track = el("div", "track");
+      track.appendChild(el("div", "bar"));
+      body.appendChild(track);
+      this.show(document.title || "Video", body);
+
+      const info = await this.request({ action: "formats", ...page });
+      if (this.closed) return;
+      if (!info.ok) return this.showError(info.message);
+
+      const list = el("div", "list");
+      const subtitles = el("select");
+      for (const option of info.options) {
+        const row = el("button", "row");
+        row.append(el("span", "label", option.label), el("span", "detail", option.detail),
+                   el("span", "size", formatBytes(option.size)));
+        row.addEventListener("click", () => this.download({
+          url: info.url, referrer: info.referrer, title: info.title, fixedTitle: info.fixedTitle,
+          format: option.format, suffix: option.suffix, hasVideo: option.hasVideo, size: option.size,
+          subtitle: subtitles.value || undefined
+        }, info.title));
+        list.appendChild(row);
+      }
+      const parts = [list];
+      if (info.subtitles.length) {
+        subtitles.setAttribute("aria-label", "Subtitles");
+        subtitles.append(new Option("No subtitles", ""));
+        for (const s of info.subtitles) subtitles.append(new Option(s.label, s.id));
+        const foot = el("div", "foot");
+        foot.append(el("span", "", "Subtitles"), subtitles);
+        parts.push(foot);
+      }
+      this.show(info.title, ...parts);
+    }
+
+    async download(message, name) {
+      this.busy = true; // a click elsewhere no longer closes the menu
+      const body = el("div", "body wait");
+      const text = el("div", "", "Starting…");
+      const track = el("div", "track");
+      const bar = el("div", "bar");
+      track.appendChild(bar);
+      const actions = el("div", "actions");
+      const cancel = el("button", "action", "Cancel");
+      actions.appendChild(cancel);
+      body.append(text, track, actions);
+      this.show(name, body);
+
+      const started = await this.request({ action: "download", ...message });
+      if (this.closed) return;
+      if (!started.ok) return this.showError(started.message);
+      const id = started.id;
+      cancel.addEventListener("click", async () => {
+        cancel.disabled = true;
+        await this.request({ action: "cancel", id });
+        this.close();
+      });
+
+      let missing = 0, last = null;
+      const poll = async () => {
+        const s = await this.request({ action: "status", id });
+        if (this.closed) return;
+        if (!s.ok) return this.showError(s.message);
+        if (s.status === "failed" && !message.format && /^This link is a web page/.test(s.error)) {
+          this.busy = false;
+          return this.chooseFormat({ url: message.url, referrer: message.referrer, title: document.title, media: currentStream() });
+        }
+        if (s.status === "failed") return this.showError(s.error || "The download failed.");
+        if (s.status === "unknown" && ++missing > 20) {
+          return this.showError("NexaDownloader did not start the download. Open the app and try again.");
+        }
+        if (s.status === "completed") {
+          this.busy = false;
+          const done = el("div", "body", "Download complete · " + formatBytes(s.totalBytes));
+          const row = el("div", "actions");
+          const reveal = el("button", "action", "Show in Finder");
+          reveal.addEventListener("click", async () => {
+            const r = await this.request({ action: "reveal", id });
+            if (r.ok) this.close(); else this.showError(r.message);
+          });
+          row.appendChild(reveal);
+          done.appendChild(row);
+          return this.show(s.filename || name, done);
+        }
+
+        const now = Date.now();
+        const known = s.status === "downloading" && s.totalBytes > 0;
+        body.classList.toggle("wait", !known && s.status !== "paused");
+        bar.style.width = known ? Math.min(100, 100 * s.downloadedBytes / s.totalBytes) + "%" : "";
+        if (s.status === "downloading") {
+          const speed = last && s.downloadedBytes > last.bytes
+            ? " · " + formatBytes((s.downloadedBytes - last.bytes) * 1000 / (now - last.time)) + "/s" : "";
+          text.textContent = (formatBytes(s.downloadedBytes) || "0 B") +
+            (known ? " of " + formatBytes(s.totalBytes) : "") + speed;
+          last = { bytes: s.downloadedBytes, time: now };
+        } else {
+          text.textContent = { merging: "Finishing…", paused: "Paused in NexaDownloader" }[s.status] || "Connecting…";
+        }
+        this.timer = setTimeout(poll, 1000);
+      };
+      poll();
+    }
+  }
+
+  // Clicking elsewhere closes the menu, unless it is showing a download.
+  document.addEventListener("pointerdown", (e) => {
+    if (!openMenu || openMenu.busy) return;
+    const path = e.composedPath();
+    if (!path.includes(openMenu.anchor) && !path.includes(openMenu.host)) openMenu.close();
+  }, { passive: true, capture: true });
+
+  // A file the browser can point to directly: start at once and show progress.
+  function downloadFile(anchor, url, kind) {
+    let name = new URL(url).pathname.split("/").pop();
+    try { name = decodeURIComponent(name); } catch (_) {}
+    name = name || document.title || "File";
+    new Menu(anchor).download({ url, kind, referrer: pageUrl(), title: document.title, segments: 8 },
+                              kind === "video" ? document.title || name : name);
+  }
+
+  // A page whose video comes in several qualities: let the user pick one.
+  function downloadPage(anchor, media) {
+    new Menu(anchor).chooseFormat({
+      url: pageUrl(),
+      media: media, // stream the page is playing, for sites yt-dlp doesn't know
+      // Inside an embedded player, the page around it is what the site expects.
+      referrer: window !== window.top ? document.referrer : pageUrl(),
+      title: document.title
+    });
+  }
+
+  function toggleMenu(anchor, open) {
+    if (openMenu && openMenu.anchor === anchor) openMenu.close();
+    else open();
   }
 
   // One fixed overlay layer that never affects page layout.
@@ -159,8 +389,9 @@
           // Blob/MSE sources (YouTube etc.) are not direct files: hand the
           // page URL to the app so yt-dlp can resolve the real formats.
           const direct = /^https?:/i.test(src) && !/\.(m3u8|mpd)(\?|#|$)/i.test(src);
-          if (direct) send(src, "video");
-          else send(pageUrl(), "page", /^https?:/i.test(src) ? src : currentStream());
+          toggleMenu(btn, () => direct
+            ? downloadFile(btn, src, "video")
+            : downloadPage(btn, /^https?:/i.test(src) ? src : currentStream()));
         });
         overlayLayer.appendChild(btn);
         videoButtons.set(video, btn);
@@ -170,6 +401,7 @@
       btn.style.top = Math.max(rect.top + 8, 8) + "px";
       btn.style.left = Math.max(rect.left + rect.width - bw - 8, 8) + "px";
     });
+    if (openMenu) openMenu.place();
   }
 
   function schedulePosition() {
@@ -220,7 +452,7 @@
       btn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        send(a.href, "link");
+        toggleMenu(btn, () => downloadFile(btn, a.href, "link"));
       });
       a.insertAdjacentElement("afterend", btn);
     },

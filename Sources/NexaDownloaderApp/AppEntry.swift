@@ -2,6 +2,14 @@ import SwiftUI
 import AppKit
 
 @main
+enum Main {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.count == 3, arguments[1] == "--formats" { FormatsCommand.run(arguments[2]) }
+        NexaDownloaderApp.main()
+    }
+}
+
 struct NexaDownloaderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
@@ -46,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls where url.scheme == "nexadownload" {
             DownloadManager.shared.addFromNexaURL(url)
         }
+        // Downloads started from the menu in the browser stay in the background.
+        guard DownloadManager.shared.sheet != nil else { return }
         // Bring the window back if it was closed or minimized.
         if let window = application.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
             window.makeKeyAndOrderFront(nil)

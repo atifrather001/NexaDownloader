@@ -178,6 +178,13 @@ final class HTTPTransfer: NSObject, Transfer, URLSessionDataDelegate {
     private func handleProbe(_ http: HTTPURLResponse, task: URLSessionDataTask) -> Bool {
         let wasRanged = task.originalRequest?.value(forHTTPHeaderField: "Range") != nil
         probe = nil
+        // Saving the page around a video as "video.html" is never what was meant.
+        if (200..<300).contains(http.statusCode), http.mimeType == "text/html" || http.mimeType == "application/xhtml+xml",
+           !["html", "htm", "xhtml"].contains(url.pathExtension.lowercased()) {
+            ended = true
+            emit(.webPage)
+            return false
+        }
         switch http.statusCode {
         case 206:
             guard let size = Self.contentRange(http)?.total, size > 0 else {
