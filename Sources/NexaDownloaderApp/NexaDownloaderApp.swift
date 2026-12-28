@@ -56,7 +56,9 @@ struct ContentView: View {
             case .add: AddDownloadView()
             case .settings: SettingsView()
             case .about: AboutView()
-            case .formats(let request): FormatPickerView(request: request)
+            case .formats(let request):
+                // A new identity per link: otherwise SwiftUI keeps showing the previous video's formats.
+                FormatPickerView(request: request).id(request.id)
             }
         }
     }
