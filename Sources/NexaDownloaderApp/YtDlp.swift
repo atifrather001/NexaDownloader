@@ -3,6 +3,7 @@
 // tools, listing formats, and running a download with progress.
 
 import Foundation
+import AppKit
 
 // MARK: - Tools
 enum Tools {
@@ -145,9 +146,44 @@ struct YtDlpError: LocalizedError {
             if let range = message.range(of: marker) { message = String(message[..<range.lowerBound]) }
         }
         if message.contains("not a bot") {
-            message = "YouTube is temporarily refusing requests from this network and asked for a sign-in check. Wait a while, then try again."
+            if let browser = Preferences.shared.youTubeBrowser {
+                message = "YouTube refused the request even with your \(browser.name) sign-in. Check that you are signed in to YouTube there, then try again later."
+            } else {
+                message = "YouTube is refusing requests from this network and asked for a sign-in. Try again later, or choose a browser under YouTube sign-in in Settings."
+            }
         }
         self.init(message)
+    }
+}
+
+// MARK: - Browser sign-in
+/// Browsers yt-dlp can read cookies from; raw values are its names for them.
+enum CookieBrowser: String, CaseIterable, Identifiable {
+    case chrome, brave, edge, firefox, safari
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .chrome: return "Google Chrome"
+        case .brave: return "Brave"
+        case .edge: return "Microsoft Edge"
+        case .firefox: return "Firefox"
+        case .safari: return "Safari"
+        }
+    }
+
+    private var bundleID: String {
+        switch self {
+        case .chrome: return "com.google.Chrome"
+        case .brave: return "com.brave.Browser"
+        case .edge: return "com.microsoft.edgemac"
+        case .firefox: return "org.mozilla.firefox"
+        case .safari: return "com.apple.Safari"
+        }
+    }
+
+    static var installed: [CookieBrowser] {
+        allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
     }
 }
 
@@ -160,7 +196,18 @@ enum YtDlp {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
-    static let commonArguments = ["--no-playlist", "--playlist-items", "1"]
+    static func commonArguments(for url: URL) -> [String] {
+        var args = ["--no-playlist", "--playlist-items", "1"]
+        // The sign-in is used for YouTube only, and only if the user chose a browser.
+        if DownloadManager.isYouTube(url), let browser = Preferences.shared.youTubeBrowser {
+            args += ["--cookies-from-browser", browser.rawValue]
+            // Signed-in YouTube needs a JavaScript runtime. yt-dlp finds deno by itself; Node must be named.
+            if Tools.find("deno") == nil, let node = Tools.find("node") {
+                args += ["--js-runtimes", "node:\(node)"]
+            }
+        }
+        return args
+    }
 
     static func refererArguments(_ referrer: String?) -> [String] {
         referrer.map { ["--add-headers", "Referer:\($0)"] } ?? []
@@ -172,7 +219,7 @@ enum YtDlp {
             return nil
         }
         let process = ToolProcess()
-        process.run(path, ["-J"] + commonArguments + refererArguments(referrer) + ["--", url.absoluteString]) { status, output, errors in
+        process.run(path, ["-J"] + commonArguments(for: url) + refererArguments(referrer) + ["--", url.absoluteString]) { status, output, errors in
             let result: Result<MediaInfo, Error>
             if status == 0, let info = parse(output) {
                 result = info.video.isEmpty && info.audio.isEmpty
@@ -283,7 +330,7 @@ final class YtDlpTransfer: Transfer {
         guard !job.formatSelector.contains("+") || Tools.find("ffmpeg") != nil else {
             return emit(.failed("ffmpeg is needed to join video and sound. In Terminal, run: brew install ffmpeg"))
         }
-        var args = YtDlp.commonArguments + YtDlp.refererArguments(job.referrer)
+        var args = YtDlp.commonArguments(for: url) + YtDlp.refererArguments(job.referrer)
         // "%" is special in yt-dlp's file name template.
         let name = job.fixedTitle.map { sanitizedFilename($0).replacingOccurrences(of: "%", with: "%%") }
             ?? "%(title).150B"

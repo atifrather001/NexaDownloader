@@ -229,6 +229,11 @@ final class Preferences {
         }
         set { ud.set(newValue, forKey: "ytDlpPath") }
     }
+    /// Browser whose YouTube sign-in yt-dlp may use. nil (the default) means no cookies are read.
+    var youTubeBrowser: CookieBrowser? {
+        get { ud.string(forKey: "youTubeBrowser").flatMap(CookieBrowser.init) }
+        set { ud.set(newValue?.rawValue, forKey: "youTubeBrowser") }
+    }
     var maxSpeedKBps: Int? {
         get { let v = ud.integer(forKey: "maxSpeedKBps"); return v <= 0 ? nil : v }
         set { ud.set(newValue ?? 0, forKey: "maxSpeedKBps") }
@@ -384,6 +389,11 @@ final class DownloadManager: ObservableObject {
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               url.host?.isEmpty == false else { return nil }
         return url
+    }
+
+    static func isYouTube(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return host == "youtu.be" || host == "youtube.com" || host.hasSuffix(".youtube.com")
     }
 
     static func isStreamingPage(_ url: URL) -> Bool {

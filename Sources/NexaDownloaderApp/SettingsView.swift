@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var defaultFolder = ""
     @State private var useYtDlp = false
     @State private var ytDlpPath = ""
+    @State private var youTubeBrowser: CookieBrowser?
     @State private var maxSpeed = "" // KB/s, empty = unlimited
 
     var body: some View {
@@ -75,6 +76,15 @@ struct SettingsView: View {
                     .disabled(!useYtDlp)
                     Text("When enabled, NexaDownloader uses yt-dlp to download from YouTube and other streaming sites, and asks which quality you want.")
                         .font(.caption2).foregroundStyle(.secondary)
+
+                    Picker("YouTube sign-in", selection: $youTubeBrowser) {
+                        Text("Off").tag(CookieBrowser?.none)
+                        ForEach(CookieBrowser.installed) { Text("From \($0.name)").tag(CookieBrowser?.some($0)) }
+                    }
+                    .disabled(!useYtDlp)
+                    Text("Reads that browser's cookies so YouTube downloads use the account signed in there. YouTube can suspend accounts used this way, so a spare account is safer. macOS may ask for your password.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -89,12 +99,14 @@ struct SettingsView: View {
             }
         }
         .padding(24)
-        .frame(width: 620, height: 560)
+        .frame(width: 620)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             maxConnections = manager.defaultSegmentCount
             defaultFolder = manager.defaultDownloadsFolder.path
             useYtDlp = manager.useYtDlp
             ytDlpPath = manager.ytDlpPath
+            youTubeBrowser = Preferences.shared.youTubeBrowser
             maxSpeed = manager.maxSpeedKBps == nil ? "" : "\(manager.maxSpeedKBps!)"
         }
     }
@@ -112,6 +124,7 @@ struct SettingsView: View {
         manager.defaultDownloadsFolder = URL(fileURLWithPath: defaultFolder.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : defaultFolder)
         manager.useYtDlp = useYtDlp
         manager.ytDlpPath = ytDlpPath
+        Preferences.shared.youTubeBrowser = youTubeBrowser
         manager.maxSpeedKBps = maxSpeed.isEmpty ? nil : Int(maxSpeed)
     }
 }
