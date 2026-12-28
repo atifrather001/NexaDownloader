@@ -125,7 +125,8 @@ The Safari extension is part of `NexaDownloader.app`, so installing the app inst
 3. **Settings > Developer**: tick **Allow unsigned extensions** and confirm with your password.
 4. **Settings > Extensions**: tick **NexaDownloader**, then choose **Always Allow on Every Website**. Reload open pages.
 
-Safari switches **Allow unsigned extensions** off again whenever it quits, so repeat step 3 after reopening Safari.
+Safari switches **Allow unsigned extensions** off again whenever it quits, so repeat step 3 after reopening Safari,
+or run `bash safari-on.sh`, which does it for you up to the password prompt.
 [Only a signed extension avoids that](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension):
 with a paid Apple Developer account, sign with a Developer ID (`./install.sh --sign …`) and notarize the app (Safari 18.4 or later).
 
