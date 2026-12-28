@@ -20,7 +20,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   try {
-    const port = chrome.nativeMessaging.connect(HOST);
+    const port = chrome.runtime.connectNative(HOST);
 
     port.onMessage.addListener((resp) => {
       finish(
