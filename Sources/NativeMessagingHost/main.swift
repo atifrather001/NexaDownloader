@@ -14,6 +14,7 @@ struct NativeMessage: Decodable {
     let referrer: String?
     let title: String?
     let kind: String?      // "link", "video" or "page"
+    let media: String?     // stream seen on a "page"
     let segments: Int?
 }
 
@@ -72,6 +73,7 @@ func handleMessage(_ data: Data, to handle: FileHandle) {
     if let referrer = msg.referrer { items.append(URLQueryItem(name: "referrer", value: referrer)) }
     if let title = msg.title { items.append(URLQueryItem(name: "title", value: title)) }
     if let kind = msg.kind { items.append(URLQueryItem(name: "kind", value: kind)) }
+    if let media = msg.media { items.append(URLQueryItem(name: "media", value: media)) }
     if let segments = msg.segments { items.append(URLQueryItem(name: "segments", value: String(segments))) }
     components.queryItems = items
 

@@ -17,6 +17,27 @@
     try { return location.href; } catch (_) { return ""; }
   }
 
+  // Players that feed the <video> from script (blob: sources) load a playlist
+  // first. Remember those, so the app can use one when it doesn't know the site.
+  const STREAM_RE = /\.(m3u8|mpd)(?![a-z0-9])/i;
+  const streams = []; // { url, page }, in load order
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!/^https?:/i.test(entry.name) || !STREAM_RE.test(entry.name)) continue;
+        if (streams.some((s) => s.url === entry.name && s.page === pageUrl())) continue;
+        streams.push({ url: entry.name, page: pageUrl() });
+        if (streams.length > 100) streams.shift();
+      }
+    }).observe({ type: "resource", buffered: true });
+  } catch (_) {}
+
+  // The first playlist of a page is normally the one listing every quality.
+  function currentStream() {
+    const here = streams.find((s) => s.page === pageUrl());
+    return (here || streams[streams.length - 1] || {}).url;
+  }
+
   function showToast(text, isError) {
     let toast = document.getElementById("nexa-toast");
     if (!toast) {
@@ -39,14 +60,16 @@
     }, 4000);
   }
 
-  function send(url, kind) {
+  function send(url, kind, media) {
     try {
       chrome.runtime.sendMessage(
         {
           action: "download",
           url: url,
           kind: kind, // "link" (file), "video" (direct video file) or "page" (needs yt-dlp)
-          referrer: pageUrl(),
+          media: media, // stream the page is playing, for sites yt-dlp doesn't know
+          // Inside an embedded player, the page around it is what the site expects.
+          referrer: kind === "page" && window !== window.top ? document.referrer : pageUrl(),
           title: document.title,
           segments: 8
         },
@@ -98,11 +121,24 @@
   const videoButtons = new Map(); // HTMLVideoElement -> HTMLButtonElement
   let rafScheduled = false;
 
+  // Videos of the page, including those inside custom elements (shadow DOM).
+  let videos = [];
+  function collectVideos(root, found) {
+    found.push(...root.querySelectorAll("video"));
+    for (const el of root.querySelectorAll("*")) {
+      if (!el.localName.includes("-")) continue;
+      let shadow = el.shadowRoot;
+      try { shadow = shadow || chrome.dom.openOrClosedShadowRoot(el); } catch (_) {}
+      if (shadow) collectVideos(shadow, found);
+    }
+    return found;
+  }
+
   function positionButtons() {
     rafScheduled = false;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    document.querySelectorAll("video").forEach((video) => {
+    videos.forEach((video) => {
       const rect = video.getBoundingClientRect();
       const visible =
         rect.width >= 160 &&
@@ -124,7 +160,7 @@
           // page URL to the app so yt-dlp can resolve the real formats.
           const direct = /^https?:/i.test(src) && !/\.(m3u8|mpd)(\?|#|$)/i.test(src);
           if (direct) send(src, "video");
-          else send(pageUrl(), "page");
+          else send(pageUrl(), "page", /^https?:/i.test(src) ? src : currentStream());
         });
         overlayLayer.appendChild(btn);
         videoButtons.set(video, btn);
@@ -144,6 +180,7 @@
 
   // Remove buttons for videos that were removed from the page (SPA navigation).
   function cleanup() {
+    videos = collectVideos(document, []);
     for (const [video, btn] of videoButtons) {
       if (!video.isConnected) {
         btn.remove();
@@ -198,6 +235,6 @@
   mountTarget.appendChild(overlayLayer);
 
   // Light periodic sync (also catches dynamically inserted players/SPA nav).
-  schedulePosition();
+  cleanup();
   setInterval(cleanup, 2000);
 })();

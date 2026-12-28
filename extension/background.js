@@ -40,7 +40,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       );
     });
 
-    port.postMessage(msg);
+    // The tab's title: an embedded player's own title is rarely useful.
+    const title = (sender.tab && sender.tab.title) || msg.title;
+    port.postMessage({ ...msg, title });
   } catch (e) {
     finish(false, e && e.message ? e.message : String(e));
   }

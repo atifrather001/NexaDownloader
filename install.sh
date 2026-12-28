@@ -29,7 +29,10 @@ if [ ! -d "$APP_SRC" ]; then
 fi
 
 echo "==> Installing to $APP_DST..."
+# Quit a running copy, or it would keep running the old version.
 osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
+pkill -x NexaDownloader || true
 rm -rf "$APP_DST"
 cp -a "$APP_SRC" "$APP_DST"
 codesign --force --deep --sign "$SIGN_ID" --entitlements "$ROOT/Resources/Entitlements.plist" "$APP_DST"

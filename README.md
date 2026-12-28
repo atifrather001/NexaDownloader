@@ -16,6 +16,7 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 - **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), each writing into its own part of the file.
 - **Pause / resume / cancel** individual or all downloads.
 - **Browser integration**: Chrome/Edge extension injects a floating **"Nexa" button** over video elements on any site (top-right of the video), plus small **"Nexa"** buttons next to direct downloadable file links (`.mp4`, `.zip`, `.pdf`, …). Clicking sends the link to the Mac app; video pages open the format-picker window.
+- **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
 - **YouTube & streaming sites**: when a video page is detected, NexaDownloader uses yt-dlp to list **all available formats** and lets you pick:
   - **Video resolutions**, ordered highest → lowest (1080p, 720p, 480p, …)
   - **Audio tracks** (best audio / specific bitrate)

@@ -241,6 +241,10 @@ struct FormatRequest: Equatable {
     let id = UUID()
     let url: URL
     let folder: URL
+    var referrer: String?
+    var title: String?
+    /// The stream the page was playing, used when yt-dlp can't handle the page.
+    var media: URL?
 }
 
 /// The one sheet the main window can show. A single source of truth, so a link
@@ -327,7 +331,7 @@ final class DownloadManager: ObservableObject {
     }
 
     // MARK: - Adding downloads
-    /// nexadownload://download?url=…&kind=link|video|page&title=…&referrer=…&segments=…
+    /// nexadownload://download?url=…&kind=link|video|page&media=…&title=…&referrer=…&segments=…
     func addFromNexaURL(_ nexaURL: URL) {
         let query = URLComponents(url: nexaURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? {
@@ -338,16 +342,18 @@ final class DownloadManager: ObservableObject {
         add(url: url, folder: defaultDownloadsFolder,
             segmentCount: value("segments").flatMap(Int.init) ?? defaultSegmentCount,
             referrer: value("referrer"),
-            title: kind == "video" ? value("title") : nil,
-            isVideoPage: kind == "page")
+            title: kind == "link" ? nil : value("title"),
+            isVideoPage: kind == "page",
+            media: value("media").flatMap(Self.webURL))
     }
 
     /// Direct links start immediately; video pages open the format picker first.
     func add(url: URL, folder: URL, segmentCount: Int, referrer: String? = nil,
-             title: String? = nil, isVideoPage: Bool = false) {
+             title: String? = nil, isVideoPage: Bool = false, media: URL? = nil) {
         if isVideoPage || Self.isStreamingPage(url) {
             if useYtDlp {
-                sheet = .formats(FormatRequest(url: url, folder: folder))
+                sheet = .formats(FormatRequest(url: url, folder: folder, referrer: referrer,
+                                               title: title, media: media))
             } else {
                 let item = DownloadItem(url: url, folder: folder, segmentCount: segmentCount)
                 item.status = .failed

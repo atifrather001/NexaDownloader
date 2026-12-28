@@ -34,6 +34,9 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
   fi
 
   echo "==> Installing app to /Applications..."
+  osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
+  pkill -x NexaDownloader || true
   rm -rf "$APP_DST"
   if ! cp -R "$APP_SRC" "$APP_DST" 2>/dev/null; then
     echo "    Permission denied; retrying with sudo..."

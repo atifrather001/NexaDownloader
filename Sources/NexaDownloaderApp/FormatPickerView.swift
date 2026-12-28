@@ -9,6 +9,7 @@ struct FormatPickerView: View {
     @ObservedObject private var manager = DownloadManager.shared
     @State private var info: MediaInfo?
     @State private var error: String?
+    @State private var usingMedia = false
     @State private var process: ToolProcess?
     @State private var video: FormatOption?
     @State private var audio: FormatOption?
@@ -18,7 +19,7 @@ struct FormatPickerView: View {
         VStack(spacing: 0) {
             Text("Choose Format").font(.title2).bold()
                 .padding(.top, 16)
-            Text(info?.title ?? request.url.absoluteString)
+            Text((usingMedia ? request.title : nil) ?? info?.title ?? request.url.absoluteString)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -90,13 +91,22 @@ struct FormatPickerView: View {
     private func loadFormats() {
         error = nil
         info = nil
-        process = YtDlp.loadInfo(for: request.url) { result in
+        usingMedia = false
+        load(request.url, referrer: request.referrer)
+    }
+
+    private func load(_ url: URL, referrer: String?) {
+        process = YtDlp.loadInfo(for: url, referrer: referrer) { result in
             switch result {
             case .success(let loaded):
                 video = loaded.video.first
                 audio = loaded.audio.first
                 info = loaded
             case .failure(let failure):
+                if let media = request.media, !usingMedia {
+                    usingMedia = true
+                    return load(media, referrer: request.url.absoluteString)
+                }
                 error = failure.localizedDescription
             }
         }
@@ -104,8 +114,10 @@ struct FormatPickerView: View {
 
     private func startDownload() {
         guard let info else { return }
-        manager.add(url: request.url, folder: request.folder,
-                    job: YtDlpJob(info: info, video: video, audio: audio, subtitle: subtitle))
+        manager.add(url: usingMedia ? request.media! : request.url, folder: request.folder,
+                    job: YtDlpJob(info: info, video: video, audio: audio, subtitle: subtitle,
+                                  referrer: usingMedia ? request.url.absoluteString : request.referrer,
+                                  fixedTitle: usingMedia ? request.title : nil))
         dismiss()
     }
 }

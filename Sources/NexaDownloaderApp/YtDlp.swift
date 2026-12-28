@@ -108,9 +108,15 @@ struct YtDlpJob: Codable {
     let subtitleLanguage: String?
     let hasVideo: Bool
     let expectedBytes: Int64?
+    let referrer: String?
+    /// Name to use instead of yt-dlp's, which for a bare stream is just "master" or "index".
+    let fixedTitle: String?
 
-    init(info: MediaInfo, video: FormatOption?, audio: FormatOption?, subtitle: FormatOption?) {
-        title = info.title
+    init(info: MediaInfo, video: FormatOption?, audio: FormatOption?, subtitle: FormatOption?,
+         referrer: String? = nil, fixedTitle: String? = nil) {
+        self.referrer = referrer
+        self.fixedTitle = fixedTitle
+        title = fixedTitle ?? info.title
         subtitleLanguage = subtitle?.id
         hasVideo = video != nil
         filenameSuffix = video?.label.components(separatedBy: " ").first ?? "audio"
@@ -156,13 +162,17 @@ enum YtDlp {
 
     static let commonArguments = ["--no-playlist", "--playlist-items", "1"]
 
-    static func loadInfo(for url: URL, completion: @escaping (Result<MediaInfo, Error>) -> Void) -> ToolProcess? {
+    static func refererArguments(_ referrer: String?) -> [String] {
+        referrer.map { ["--add-headers", "Referer:\($0)"] } ?? []
+    }
+
+    static func loadInfo(for url: URL, referrer: String? = nil, completion: @escaping (Result<MediaInfo, Error>) -> Void) -> ToolProcess? {
         guard let path else {
             completion(.failure(missing))
             return nil
         }
         let process = ToolProcess()
-        process.run(path, ["-J"] + commonArguments + ["--", url.absoluteString]) { status, output, errors in
+        process.run(path, ["-J"] + commonArguments + refererArguments(referrer) + ["--", url.absoluteString]) { status, output, errors in
             let result: Result<MediaInfo, Error>
             if status == 0, let info = parse(output) {
                 result = info.video.isEmpty && info.audio.isEmpty
@@ -273,7 +283,10 @@ final class YtDlpTransfer: Transfer {
         guard !job.formatSelector.contains("+") || Tools.find("ffmpeg") != nil else {
             return emit(.failed("ffmpeg is needed to join video and sound. In Terminal, run: brew install ffmpeg"))
         }
-        var args = YtDlp.commonArguments
+        var args = YtDlp.commonArguments + YtDlp.refererArguments(job.referrer)
+        // "%" is special in yt-dlp's file name template.
+        let name = job.fixedTitle.map { sanitizedFilename($0).replacingOccurrences(of: "%", with: "%%") }
+            ?? "%(title).150B"
         args += ["-f", job.formatSelector, "--merge-output-format", "mp4/mkv"]
         if let language = job.subtitleLanguage {
             args += ["--write-subs", "--write-auto-subs", "--sub-langs", language, "--convert-subs", "srt"]
@@ -281,7 +294,7 @@ final class YtDlpTransfer: Transfer {
         }
         if let maxSpeedKBps { args += ["--limit-rate", "\(maxSpeedKBps)K"] }
         args += ["-P", "home:\(folder.path)", "-P", "temp:\(tempFolder.path)",
-                 "-o", "%(title).150B (\(job.filenameSuffix)).%(ext)s",
+                 "-o", "\(name) (\(job.filenameSuffix)).%(ext)s",
                  "--quiet", "--progress", "--newline",
                  "--progress-template",
                  "download:NEXA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
