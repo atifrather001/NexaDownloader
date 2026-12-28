@@ -168,7 +168,23 @@ struct YtDlpError: LocalizedError {
                 message = "YouTube is refusing requests from this network and asked for a sign-in. Try again later, or choose a browser under YouTube sign-in in Settings."
             }
         }
+        if let browser = Preferences.shared.youTubeBrowser, Self.isBlockedCookieFolder(message) {
+            message = "macOS is blocking NexaDownloader from reading your \(browser.name) sign-in. In System Settings > Privacy & Security > Files & Folders, turn on \(browser.name) under NexaDownloader. Then quit and reopen NexaDownloader."
+        }
         self.init(message)
+    }
+
+    /// macOS 27 keeps other apps out of the browsers' folders, and yt-dlp reports that as
+    /// `could not find chrome cookies database in "<folder>"`. True if the folder is there but refused.
+    private static func isBlockedCookieFolder(_ message: String) -> Bool {
+        guard message.contains("cookies database in") else { return false }
+        let parts = message.components(separatedBy: "\"")
+        guard parts.count >= 3 else { return false }
+        if let folder = opendir(parts[1]) {
+            closedir(folder)
+            return false
+        }
+        return errno == EPERM || errno == EACCES
     }
 }
 

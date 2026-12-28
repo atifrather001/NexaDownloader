@@ -198,6 +198,9 @@ python3 scripts/generate_icons.py path/to/master-icon.png
 - YouTube sometimes refuses requests from a network for a while ("confirm you're not a bot"). Wait and try again, or choose
   a browser under **YouTube sign-in** in Settings (off by default). That reads the browser's cookies, and YouTube can suspend
   accounts used this way, so prefer a spare account.
+- macOS 27 keeps apps out of the browsers' folders, so **YouTube sign-in** also needs a permission: in **System Settings >
+  Privacy & Security > Files & Folders**, turn on the browser under **NexaDownloader**, then quit and reopen the app. The entry
+  appears after macOS has blocked the app once. The app has no Developer ID signature, so updating it can turn this off again.
 - Pause/resume continues where it stopped if the server supports HTTP `Range` requests; otherwise it starts over.
 - The native messaging host and URL scheme work best when the app is codesigned; unsigned
   apps may be blocked by Chrome's native-messaging policy on some macOS versions.
