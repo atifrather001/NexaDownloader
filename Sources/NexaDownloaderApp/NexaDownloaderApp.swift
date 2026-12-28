@@ -28,18 +28,9 @@ struct ContentView: View {
 
                 Spacer(minLength: 0)
 
-                Button(action: { manager.sheet = .about }) {
-                    Label("About", systemImage: "info.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .help("About NexaDownloader")
-
-                // Settings button — all the way to the right
-                Button(action: { manager.sheet = .settings }) {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
-                .buttonStyle(.plain)
-                .help("Settings")
+                // About, then Settings all the way to the right.
+                iconButton("info.circle.fill", "About NexaDownloader") { manager.sheet = .about }
+                iconButton("gearshape.fill", "Settings") { manager.sheet = .settings }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -61,5 +52,17 @@ struct ContentView: View {
                 FormatPickerView(request: request).id(request.id)
             }
         }
+    }
+
+    private func iconButton(_ icon: String, _ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
     }
 }

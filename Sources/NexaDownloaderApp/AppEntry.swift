@@ -12,6 +12,13 @@ enum Main {
 
 struct NexaDownloaderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    /// Opens a sheet from the menu bar, also when the window is closed.
+    private func show(_ sheet: ActiveSheet) {
+        openWindow(id: "main")
+        DownloadManager.shared.sheet = sheet
+    }
 
     var body: some Scene {
         // A single window: with WindowGroup, every link from the browser could open another one.
@@ -20,6 +27,17 @@ struct NexaDownloaderApp: App {
         }
         .defaultSize(width: 1100, height: 700)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About NexaDownloader") { show(.about) }
+                Button("Check for Updates…") {
+                    show(.about)
+                    Updater.shared.check()
+                }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { show(.settings) }
+                    .keyboardShortcut(",", modifiers: [.command])
+            }
             CommandGroup(replacing: .newItem) { }
             CommandMenu("Download") {
                 Button("Add Download…") { DownloadManager.shared.sheet = .add }

@@ -4,6 +4,7 @@
 #
 # Usage (from inside the unzipped NexaDownloader-macOS folder):
 #   bash install-release.sh
+#   bash install-release.sh --update          # used by Check for Updates in the app
 #   bash install-release.sh --register-only
 #   bash install-release.sh --fix-origin <EXTENSION_ID>
 set -euo pipefail
@@ -16,10 +17,12 @@ EXT_SRC="$ROOT/extension"
 EXT_DST="$SUPPORT_DIR/extension"
 
 REGISTER_ONLY=0
+UPDATE=0
 PASS=()
 for arg in "$@"; do
   case "$arg" in
     --register-only) REGISTER_ONLY=1 ;;
+    --update) UPDATE=1 ;;
     *) PASS+=("$arg") ;;
   esac
 done
@@ -33,8 +36,21 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
     exit 1
   fi
 
+  if [ "$UPDATE" -eq 1 ]; then
+    # The app started this script and is quitting. Whatever happens, open it again:
+    # the new version, or the old one if it could not be replaced.
+    trap 'open "$APP_DST"' EXIT
+    for _ in $(seq 1 60); do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
+    # Nobody can answer a password prompt here, so check before removing anything.
+    if [ ! -w /Applications ] || { [ -d "$APP_DST" ] && [ ! -w "$APP_DST" ]; }; then
+      echo "ERROR: no permission to replace $APP_DST. Run install-release.sh in Terminal instead." >&2
+      exit 1
+    fi
+    codesign --verify --deep --strict "$APP_SRC"
+  fi
+
   echo "==> Installing app to /Applications..."
-  osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
+  [ "$UPDATE" -eq 1 ] || osascript -e 'if application id "com.nexadownloader.app" is running then tell application id "com.nexadownloader.app" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep 0.5; done
   pkill -x NexaDownloader || true
   rm -rf "$APP_DST"
@@ -48,7 +64,7 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
   # again with --deep would break the Safari extension.
   xattr -dr com.apple.quarantine "$APP_DST" 2>/dev/null || true
   codesign --verify --deep --strict "$APP_DST"
-  open -g "$APP_DST"   # also tells Safari about the extension
+  [ "$UPDATE" -eq 1 ] || open -g "$APP_DST"   # also tells Safari about the extension
   echo "    Installed: $APP_DST"
 fi
 
@@ -72,6 +88,8 @@ if [ "${#PASS[@]}" -gt 0 ]; then
 else
   bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}"
 fi
+
+[ "$UPDATE" -eq 0 ] || exit 0   # the browsers are already set up
 
 echo ""
 echo "==> Next steps:"

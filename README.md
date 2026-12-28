@@ -6,7 +6,7 @@
 
 An original macOS download manager for **Intel and Apple Silicon Macs** (Mac Studio, MacBook Pro, etc.).
 It downloads files from YouTube and other sites using segmented multi-connection downloads, with pause/resume,
-speed limits, a right-aligned Settings button, and an About screen styled like your requested design.
+speed limits, and one-click updates.
 
 > **Not a clone of Internet Download Manager.** This is a from-scratch, original app built for macOS. It is not
 > affiliated with Tonec / IDM, and no IDM code or assets were used or reverse-engineered.
@@ -27,12 +27,12 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 - **Save location**: choose your default downloads folder.
 - **URL scheme**: `nexadownload://download?url=...` lets other apps/extensions send links.
 - **Persistence**: downloads survive a restart and resume on launch.
-- **About screen** with your requested style (logo, version, divider lines, disclaimer).
+- **Check for Updates**: in About, Settings and the app menu. It downloads the newest GitHub release, checks its SHA-256, and installs it when you click **Install and Reopen**. It only connects when you click.
 
 ## Requirements
 
 - macOS 14 (Sonoma) or later
-- Xcode 15+ / Xcode Command Line Tools (`xcode-select --install`)
+- To build from source: Xcode 15 or later. The Command Line Tools alone are enough up to the macOS 26 SDK.
 - (Optional) [yt-dlp](https://github.com/yt-dlp/yt-dlp) for streaming-site resolution:
   `brew install yt-dlp`
 - (Optional) `ffmpeg` — required by yt-dlp to merge separate high-resolution video and audio streams:
@@ -43,7 +43,7 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 
 ### Prebuilt release (no Swift toolchain needed)
 
-Every push to `main` is built on a GitHub macOS runner (universal: Apple Silicon + Intel). Download the latest release from:
+Releases are universal (Apple silicon and Intel). Download the latest one from:
 
 **https://github.com/atifrather001/NexaDownloader/releases/latest**
 
@@ -130,8 +130,8 @@ or run `bash safari-on.sh`, which does it for you up to the password prompt.
 [Only a signed extension avoids that](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension):
 with a paid Apple Developer account, sign with a Developer ID (`./install.sh --sign …`) and notarize the app (Safari 18.4 or later).
 
-To install on another Mac, build a version for both processor types with `./make_app_bundle.sh --universal`. It needs only the
-Command Line Tools, not Xcode.
+To install on another Mac, build a version for both processor types with `./make_app_bundle.sh --universal`. From the macOS 27 SDK on, that
+needs Xcode installed; the script uses it automatically.
 
 ## How it works
 
@@ -161,10 +161,16 @@ Command Line Tools, not Xcode.
 
 ## About screen
 
-The About screen matches your requested style: centered icon, app name, version, divider,
-description text, another divider, and a copyright disclaimer ("Built from scratch — not affiliated
-with Internet Download Manager"). The **Settings** button sits all the way to the right of the toolbar,
-next to **About**.
+The **About** and **Settings** icons sit at the top right of the window. About shows the logos, the version,
+Check for Updates, links to this repository, and the version details to paste into a bug report.
+
+## Publishing a release
+
+1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`, and commit.
+2. Run `./package-release.sh` on a Mac. It builds for both processor types and makes `dist/NexaDownloader-macOS.zip`.
+3. Publish it as `v` plus the version, for example `gh release create v1.3.0 dist/NexaDownloader-macOS.zip`.
+
+Check for Updates looks for that file name and compares the version in the tag.
 
 ## App icon
 

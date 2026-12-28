@@ -22,18 +22,47 @@ BUILD="$ROOT/.build/bundle"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 
-for arch in "${ARCHS[@]}"; do
-  echo "==> Building for $arch..."
-  swift build -c "$BUILD_CONFIG" --triple "$arch-apple-macosx14.0"
-  BUILD_DIR="$(swift build -c "$BUILD_CONFIG" --triple "$arch-apple-macosx14.0" --show-bin-path)"
-  cp "$BUILD_DIR/NexaDownloader" "$BUILD/NexaDownloader-$arch"
-  cp "$BUILD_DIR/NexaDownloaderHost" "$BUILD/NexaDownloaderHost-$arch"
+# From the macOS 27 SDK on, SwiftUI needs a compiler plugin that comes with Xcode
+# but not with the Command Line Tools. Use Xcode if it is installed.
+XCODE="/Applications/Xcode.app/Contents/Developer"
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "$XCODE" ] && DEVELOPER_DIR="$XCODE" xcodebuild -version >/dev/null 2>&1; then
+  export DEVELOPER_DIR="$XCODE"
+fi
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+
+build_arch() {
+  local arch="$1" bin
+  local options=(-c "$BUILD_CONFIG" --triple "$arch-apple-macosx14.0" --scratch-path "$ROOT/.build/$arch")
+  swift build "${options[@]}" || return 1
+  bin="$(swift build "${options[@]}" --show-bin-path)" || return 1
+  cp "$bin/NexaDownloader" "$BUILD/NexaDownloader-$arch" || return 1
+  cp "$bin/NexaDownloaderHost" "$BUILD/NexaDownloaderHost-$arch" || return 1
+  if [ -d "$bin/NexaDownloader_NexaDownloaderApp.bundle" ]; then
+    cp -R "$bin/NexaDownloader_NexaDownloaderApp.bundle" "$BUILD/resources-$arch.bundle" || return 1
+  fi
   # An app extension has no main(): the system starts it at NSExtensionMain.
   swiftc -O -swift-version 5 -parse-as-library -application-extension \
-    -target "$arch-apple-macosx14.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target "$arch-apple-macosx14.0" -sdk "$SDK" \
     -module-name NexaDownloaderSafari -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$BUILD/NexaDownloaderSafari-$arch" "$ROOT"/Sources/SafariExtension/*.swift
+}
+
+# The processor types build at the same time, each in its own folder.
+PIDS=()
+for arch in "${ARCHS[@]}"; do
+  echo "==> Building for $arch..."
+  build_arch "$arch" >"$BUILD/$arch.log" 2>&1 &
+  PIDS+=($!)
 done
+FAILED=0
+for i in "${!ARCHS[@]}"; do
+  if ! wait "${PIDS[$i]}"; then
+    FAILED=1
+    echo "ERROR: the build for ${ARCHS[$i]} failed:" >&2
+    cat "$BUILD/${ARCHS[$i]}.log" >&2
+  fi
+done
+[ "$FAILED" -eq 0 ] || exit 1
 for name in NexaDownloader NexaDownloaderHost NexaDownloaderSafari; do
   lipo -create "$BUILD/$name"-* -output "$BUILD/$name"
 done
@@ -56,18 +85,16 @@ chmod +x "$MACOS/NexaDownloader" "$MACOS/NexaDownloaderHost"
 # Copy Info.plist
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
-# Copy icon + About-screen logo assets
+# Copy icon + About-screen logos
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
   cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 fi
-if [ -f "$ROOT/Sources/NexaDownloaderApp/Resources/AboutLogo.png" ]; then
-  cp "$ROOT/Sources/NexaDownloaderApp/Resources/AboutLogo.png" "$RESOURCES/AboutLogo.png"
-fi
+cp "$ROOT"/Sources/NexaDownloaderApp/Resources/* "$RESOURCES/"
 
 # Copy the SwiftPM resource bundle too, so Bundle.module keeps working if present.
-RESOURCE_BUNDLE="$BUILD_DIR/NexaDownloader_NexaDownloaderApp.bundle"
+RESOURCE_BUNDLE="$BUILD/resources-${ARCHS[0]}.bundle"
 if [ -d "$RESOURCE_BUNDLE" ]; then
-  cp -R "$RESOURCE_BUNDLE" "$RESOURCES/"
+  cp -R "$RESOURCE_BUNDLE" "$RESOURCES/NexaDownloader_NexaDownloaderApp.bundle"
 fi
 
 # The Safari extension: the same files as for Chrome, inside the app.
