@@ -11,7 +11,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             // Toolbar
             HStack(spacing: 0) {
-                Button(action: { showingAdd = true }) {
+                Button(action: { AddDownloadSheetCoordinator.shared.present() }) {
                     Label("Add Download", systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(.plain)
@@ -30,18 +30,18 @@ struct ContentView: View {
 
                 Spacer(minLength: 0)
 
+                Button(action: { showingAbout = true }) {
+                    Label("About", systemImage: "info.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .help("About NexaDownloader")
+
                 // Settings button — all the way to the right
                 Button(action: { showingSettings = true }) {
                     Label("Settings", systemImage: "gearshape.fill")
                 }
                 .buttonStyle(.plain)
                 .help("Settings")
-
-                Button(action: { showingAbout = true }) {
-                    Label("About", systemImage: "info.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .help("About NexaDownloader")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -68,9 +68,4 @@ struct ContentView: View {
             showingFormatPicker = newValue != nil
         }
     }
-}
-
-enum DownloadFilter: String, CaseIterable, Identifiable {
-    case all, active, completed, failed
-    var id: String { rawValue }
 }

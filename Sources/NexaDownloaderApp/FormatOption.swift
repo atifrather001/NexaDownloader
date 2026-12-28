@@ -14,7 +14,7 @@ struct FormatOption: Identifiable, Hashable, Codable {
     let note: String?           // yt-dlp format note
     var isSelected = false
 
-    enum Kind: String, Codable, CaseIterable {
+    enum Kind: String, Codable, CaseIterable, Hashable {
         case video, audio, subtitle
     }
 
@@ -28,7 +28,7 @@ extension DownloadManager {
     func listFormats(for url: URL, ytDlpPath: String, completion: @escaping (Result<[FormatOption], Error>) -> Void) {
         guard FileManager.default.isExecutableFile(atPath: ytDlpPath) else {
             completion(.failure(NSError(domain: "NexaDownloader", code: 10,
-                                        userInfo: [NSLocalizedDescriptionKey: "yt-dlp not found"])))
+                                        userInfo: [NSLocalizedDescriptionKey: "yt-dlp not found at \(ytDlpPath). Install it with: brew install yt-dlp"])))
             return
         }
         let process = Process()
@@ -52,7 +52,24 @@ extension DownloadManager {
             }
             completion(.success(parseFormatList(text)))
         }
-        try? process.run()
+        do {
+            try process.run()
+        } catch {
+            completion(.failure(error))
+        }
+    }
+
+    private static func firstMatchGroups(_ pattern: String, in text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        var groups: [String] = []
+        for i in 0..<match.numberOfRanges {
+            let r = match.range(at: i)
+            groups.append(r.location == NSNotFound ? "" : ns.substring(with: r))
+        }
+        return groups
     }
 
     private func parseFormatList(_ text: String) -> [FormatOption] {
@@ -60,78 +77,73 @@ extension DownloadManager {
         let lines = text.components(separatedBy: .newlines)
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // yt-dlp -F lines look like:
-            // ID           EXT   RESOLUTION  NOTE   FPS   ...
-            // 137          mp4   1920x1080   30fps  ...
-            // 140          m4a   audio only  128k   ...
-            // subtitles:   lang  ext  name   ...
+            // Skip headers and separators from the yt-dlp -F table.
             guard !trimmed.isEmpty,
                   !trimmed.hasPrefix("ID"),
                   !trimmed.hasPrefix("--"),
-                  !trimmed.hasPrefix("format") else { continue }
+                  !trimmed.hasPrefix("format"),
+                  !trimmed.hasPrefix("Subtitles"),
+                  !trimmed.hasPrefix("Video"),
+                  !trimmed.hasPrefix("Audio") else { continue }
 
             let parts = trimmed.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
             guard parts.count >= 3 else { continue }
 
             let formatId = parts[0]
             let ext = parts.count > 1 ? parts[1] : ""
-            var rest = parts.dropFirst(2).joined(separator: " ")
+            let rest = parts.dropFirst(2).joined(separator: " ")
 
-            // Detect subtitle lines
-            if ext.lowercased() == "vtt" || ext.lowercased() == "srt" || formatId.lowercased().hasPrefix("sub") {
+            // Subtitle rows (vtt/srt/ttml/json3) are exposed as SRT downloads.
+            if ["vtt", "srt", "ttml", "json3"].contains(ext.lowercased()) ||
+                formatId.lowercased().hasPrefix("sub") {
                 let lang = parts.count > 2 ? parts[2] : "unknown"
                 options.append(FormatOption(
                     id: "sub:\(lang)", kind: .subtitle,
                     label: "\(lang.capitalized) subtitles", resolution: nil, height: nil,
-                    ext: ext, filesize: nil, note: rest))
+                    ext: "srt", filesize: nil, note: rest))
                 continue
             }
 
-            // video or audio
             var height: Int? = nil
             var resolution: String? = nil
             var kind: FormatOption.Kind = .audio
 
-            // Look for resolution like 1920x1080 or 1080p
-            if let resMatch = trimmed.firstMatch(of: /(\d{3,5})x(\d{3,5})/) {
-                resolution = "\(resMatch.output.1)x\(resMatch.output.2)"
-                height = Int(resMatch.output.1)
+            if let groups = DownloadManager.firstMatchGroups(#"(\d{3,5})x(\d{3,5})"#, in: trimmed),
+               groups.count >= 3, let h = Int(groups[2]) {
+                resolution = "\(groups[1])x\(groups[2])"
+                height = h
                 kind = .video
-            } else if let hMatch = trimmed.firstMatch(of: /(\d{3,5})p/) {
-                resolution = "\(hMatch.output.1)p"
-                height = Int(hMatch.output.1)
+            } else if let groups = DownloadManager.firstMatchGroups(#"(\d{3,5})p"#, in: trimmed),
+                      groups.count >= 2, let h = Int(groups[1]) {
+                resolution = "\(h)p"
+                height = h
                 kind = .video
-            } else if trimmed.contains("audio only") || trimmed.contains("audio") {
-                kind = .audio
             }
-
-            // bitrate / filesize hint
-            let filesize: Int64? = nil
 
             let label: String
             if kind == .video, let h = height {
                 label = "\(h)p"
             } else if kind == .video {
                 label = resolution ?? "Video"
+            } else if let groups = DownloadManager.firstMatchGroups(#"(\d{2,4})k"#, in: trimmed),
+                      groups.count >= 2 {
+                label = "\(groups[1]) kbps audio (\(ext))"
             } else {
-                // audio bitrate
-                if let bMatch = trimmed.firstMatch(of: /(\d{2,4})k/) {
-                    label = "\(bMatch.output.1) kbps audio (\(ext))"
-                } else {
-                    label = "Audio (\(ext))"
-                }
+                label = "Audio (\(ext))"
             }
 
             options.append(FormatOption(id: formatId, kind: kind, label: label,
                                         resolution: resolution, height: height, ext: ext,
-                                        filesize: filesize, note: rest))
+                                        filesize: nil, note: rest))
         }
 
-        // Sort: video high→low, then audio, then subtitles
+        // Sort: video high→low, then audio, then subtitles.
         options.sort {
             if $0.kind != $1.kind {
                 let order: [FormatOption.Kind] = [.video, .audio, .subtitle]
-                return order.firstIndex(of: $0.kind)! < order.firstIndex(of: $1.kind)!
+                let a = order.firstIndex(of: $0.kind) ?? 0
+                let b = order.firstIndex(of: $1.kind) ?? 0
+                return a < b
             }
             if $0.kind == .video {
                 return ($0.height ?? 0) > ($1.height ?? 0)
@@ -152,7 +164,7 @@ extension DownloadManager {
     ) {
         guard FileManager.default.isExecutableFile(atPath: ytDlpPath) else {
             completion(.failure(NSError(domain: "NexaDownloader", code: 12,
-                                        userInfo: [NSLocalizedDescriptionKey: "yt-dlp not found"])))
+                                        userInfo: [NSLocalizedDescriptionKey: "yt-dlp not found at \(ytDlpPath). Install it with: brew install yt-dlp"])))
             return
         }
         var args: [String] = []
@@ -162,13 +174,13 @@ extension DownloadManager {
             args.append(contentsOf: ["-f", "bestvideo+bestaudio/best"])
         }
         if subtitles {
-            args.append("--write-sub")
+            args.append("--write-subs")
+            args.append(contentsOf: ["--sub-format", "srt/best"])
             if !subtitleLangs.isEmpty {
                 args.append(contentsOf: ["--sub-lang", subtitleLangs.joined(separator: ",")])
             } else {
                 args.append(contentsOf: ["--sub-lang", "en"])
             }
-            args.append("--embed-subs")
         }
         args.append(contentsOf: ["-o", outputFolder.appendingPathComponent("%(title)s.%(ext)s").path,
                                  "--no-warnings", url.absoluteString])
@@ -180,12 +192,9 @@ extension DownloadManager {
         let errPipe = Pipe()
         process.standardError = errPipe
         errPipe.fileHandleForReading.readabilityHandler = { h in err.append(h.availableData) }
-        var finished = false
         process.terminationHandler = { p in
             errPipe.fileHandleForReading.readabilityHandler = nil
-            finished = true
             if p.terminationStatus == 0 {
-                // Find the downloaded file (yt-dlp output folder)
                 completion(.success(outputFolder))
             } else {
                 let es = String(data: err, encoding: .utf8) ?? ""
@@ -193,7 +202,10 @@ extension DownloadManager {
                                             userInfo: [NSLocalizedDescriptionKey: "yt-dlp download failed: \(es)"])))
             }
         }
-        try? process.run()
-        // Note: yt-dlp runs asynchronously; completion fires on termination.
+        do {
+            try process.run()
+        } catch {
+            completion(.failure(error))
+        }
     }
 }

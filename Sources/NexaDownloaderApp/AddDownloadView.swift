@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct AddDownloadView: View {
     @Environment(\.dismiss) private var dismiss

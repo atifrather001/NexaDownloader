@@ -12,17 +12,11 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "NexaDownloaderApp",
-            dependencies: ["DownloadEngine"],
             path: "Sources/NexaDownloaderApp",
             resources: [.process("Resources")]
         ),
-        .target(
-            name: "DownloadEngine",
-            path: "Sources/DownloadEngine"
-        ),
         .executableTarget(
             name: "NativeMessagingHost",
-            dependencies: ["DownloadEngine"],
             path: "Sources/NativeMessagingHost"
         ),
     ]

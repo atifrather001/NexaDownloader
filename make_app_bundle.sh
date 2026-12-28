@@ -14,7 +14,9 @@ swift build -c "$BUILD_CONFIG"
 
 BUILD_DIR="$ROOT/.build/$BUILD_CONFIG"
 APP_BIN="$BUILD_DIR/NexaDownloader"
+if [ ! -x "$APP_BIN" ]; then APP_BIN="$BUILD_DIR/NexaDownloaderApp"; fi
 HOST_BIN="$BUILD_DIR/NexaDownloaderHost"
+if [ ! -x "$HOST_BIN" ]; then HOST_BIN="$BUILD_DIR/NativeMessagingHost"; fi
 
 if [ ! -x "$APP_BIN" ]; then
   echo "ERROR: App binary not found at $APP_BIN" >&2

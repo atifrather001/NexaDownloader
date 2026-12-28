@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct DownloadListView: View {
     @ObservedObject var manager: DownloadManager

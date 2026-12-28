@@ -33,6 +33,8 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 - Xcode 15+ / Xcode Command Line Tools (`xcode-select --install`)
 - (Optional) [yt-dlp](https://github.com/yt-dlp/yt-dlp) for streaming-site resolution:
   `brew install yt-dlp`
+- (Optional) `ffmpeg` — required by yt-dlp to merge separate high-resolution video and audio streams:
+  `brew install ffmpeg`
 - (Optional) Apple Developer ID for codesigning / notarization if you distribute beyond your own Macs.
 
 ## Build & Install
@@ -106,8 +108,8 @@ Then fully quit Chrome (⌘Q), reopen it, and reload the extension.
 
 ## How it works
 
-- `NexaDownloaderApp` — the SwiftUI macOS app (main window, download list, settings, about, format picker).
-- `DownloadEngine` — the segmented downloader: HEAD request for content-length/range support,
+- `Sources/NexaDownloaderApp/` — the SwiftUI macOS app (main window, download list, settings, about, format picker).
+- `Sources/NexaDownloaderApp/DownloadEngine.swift` — the segmented downloader: HEAD request for content-length/range support,
   then N parallel `URLSession` downloads to temp part-files, merged on completion.
   Falls back to a single connection when the server doesn't support ranges.
   Also includes `FormatOption`/yt-dlp format listing (`-F`) and format-specific downloads
@@ -121,7 +123,7 @@ Then fully quit Chrome (⌘Q), reopen it, and reload the extension.
 
 ## YouTube / streaming-site workflow
 
-1. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`brew install yt-dlp`) and set its path in Settings.
+1. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg (`brew install yt-dlp ffmpeg`) and set yt-dlp's path in Settings.
 2. Open a YouTube (or Vimeo/Facebook/etc.) video page in Chrome/Edge.
 3. Click the floating **"Nexa"** button that appears top-right of the video.
 4. NexaDownloader opens and lists every available resolution (highest → lowest), audio

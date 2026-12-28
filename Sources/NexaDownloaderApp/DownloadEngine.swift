@@ -5,11 +5,12 @@
 import Foundation
 import Combine
 import SwiftUI
+import AppKit
 
 // MARK: - DownloadItem
 final class DownloadItem: ObservableObject, Identifiable {
     let id: UUID
-    let url: URL
+    var url: URL
     var originalURL: URL?            // pre-yt-dlp URL (for display / re-resolve)
     var suggestedFilename: String
 
@@ -29,7 +30,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     var resolvedMediaURL: URL?
     var isYtDlpResolved = false
 
-    private let lock = NSLock()
+    let lock = NSLock()
     var isCancelled = false
     var isPausedByUser = false
 
@@ -389,7 +390,9 @@ final class DownloadManager: ObservableObject {
                 self.saveDownloads()
             }
             self.schedule(item)
-            completion(.success(()))
+            DispatchQueue.main.async {
+                completion(.success(()))
+            }
         }
     }
 
@@ -448,16 +451,20 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Internal scheduling
     private func schedule(_ item: DownloadItem) {
-        guard activeDownloads[item.id] == nil else { return }
-        guard !item.isCancelled else { return }
-        guard !item.isPausedByUser else { return }
+        // Always start work off the main thread: beginDownload performs a
+        // blocking HEAD probe, which must never run on the UI thread.
+        downloadQueue.async { [weak self] in
+            guard let self = self else { return }
+            guard self.activeDownloads[item.id] == nil else { return }
+            guard !item.isCancelled, !item.isPausedByUser else { return }
 
-        let task = DownloadTask(item: item, manager: self)
-        activeDownloads[item.id] = task
-        task.run()
+            let task = DownloadTask(item: item, manager: self)
+            self.activeDownloads[item.id] = task
+            task.run()
+        }
     }
 
-    private func finish(_ task: DownloadTask, item: DownloadItem) {
+    func finish(_ task: DownloadTask, item: DownloadItem) {
         activeDownloads.removeValue(forKey: item.id)
         lastByteSnapshot.removeValue(forKey: item.id)
         downloadQueue.async { [weak self] in
@@ -467,7 +474,7 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    private func cancelWorkers(for item: DownloadItem) {
+    func cancelWorkers(for item: DownloadItem) {
         for (_, worker) in item.segmentWorkers { worker.cancel() }
         item.segmentWorkers.removeAll()
     }
@@ -495,7 +502,7 @@ final class DownloadManager: ObservableObject {
     }
 
     // MARK: - Destination
-    private func destinationURL(for item: DownloadItem, savePath: String?) -> URL {
+    func destinationURL(for item: DownloadItem, savePath: String?) -> URL {
         let folder: URL
         if let savePath, !savePath.isEmpty {
             folder = URL(fileURLWithPath: savePath)
@@ -516,7 +523,7 @@ final class DownloadManager: ObservableObject {
     }
 
     // MARK: - Persistence (Codable DTO)
-    private func saveDownloads() {
+    func saveDownloads() {
         saveQueue.async {
             do {
                 let records = self.items.map { $0.record() }
@@ -656,7 +663,7 @@ final class DownloadTask {
         }.resume()
         sem.wait()
 
-        if contentLength <= 0 || !supportsRanges {
+        if contentLength <= 0 || !supportsRanges || contentLength < Int64(item.segmentCount) {
             downloadSingle()
             return
         }
@@ -830,7 +837,7 @@ final class SegmentWorker {
 }
 
 // MARK: - DownloadFilter
-enum DownloadFilter: String, CaseIterable, Identifiable {
+enum DownloadFilter: String, CaseIterable, Identifiable, Hashable {
     case all, active, completed, failed
     var id: String { rawValue }
 }
