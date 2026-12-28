@@ -17,6 +17,7 @@ speed limits, and one-click updates.
 - **Pause / resume / cancel** individual or all downloads.
 - **Resume** a paused or failed download from where it stopped, or all of them with **Resume All**.
 - **Clear Completed**: takes finished downloads off the list. The files stay where they are.
+- **Clear All**: empties the list after you confirm. Unfinished downloads lose their partial files; running ones stay.
 - **Logs**: a tab that records every finished download with its date, size and location, also after the list is cleared.
   **Export CSV…** saves it for Numbers or Excel, and **Clear Logs…** empties it. Neither touches the downloaded files.
 - **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.

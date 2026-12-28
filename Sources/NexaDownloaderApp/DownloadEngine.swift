@@ -483,6 +483,18 @@ final class DownloadManager: ObservableObject {
         saveDownloads()
     }
 
+    /// What Clear All takes off the list: everything that isn't running right now.
+    var clearableItems: [DownloadItem] { items.filter { !$0.isActive } }
+
+    /// Takes `chosen` off the list, with the partial files of unfinished ones. Any that have
+    /// started again since they were chosen are left alone. Finished files and the log are kept.
+    func clear(_ chosen: [DownloadItem]) {
+        let ids = Set(chosen.filter { !$0.isActive }.map(\.id))
+        for item in items where ids.contains(item.id) && !item.isComplete { discardPartialData(for: item) }
+        items.removeAll { ids.contains($0.id) }
+        saveDownloads()
+    }
+
     func revealInFinder(_ item: DownloadItem) {
         guard let url = item.destinationURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])

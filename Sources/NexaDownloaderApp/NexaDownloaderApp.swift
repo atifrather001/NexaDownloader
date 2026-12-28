@@ -3,11 +3,13 @@ import Combine
 
 struct ContentView: View {
     @ObservedObject private var manager = DownloadManager.shared
+    /// The downloads Clear All is asking about.
+    @State private var clearing: [DownloadItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
             // Toolbar
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 Button(action: { manager.sheet = .add }) {
                     Label("Add Download", systemImage: "plus.circle.fill")
                 }
@@ -29,17 +31,10 @@ struct ContentView: View {
 
                 Spacer(minLength: 0)
 
-                Group {
-                    if manager.filter == .logs {
-                        LogActions(log: manager.log)
-                    } else {
-                        Button("Resume All", systemImage: "play.fill") { manager.resumeAll() }
-                            .help("Continue all paused and failed downloads")
-                            .disabled(manager.resumableItems.isEmpty)
-                        Button("Clear Completed", systemImage: "checkmark.circle") { manager.clearCompleted() }
-                            .help("Take finished downloads off this list. The files and the log are kept.")
-                            .disabled(!manager.hasCompleted)
-                    }
+                // Icons only when the window is too narrow for the names.
+                ViewThatFits(in: .horizontal) {
+                    listActions.fixedSize()
+                    listActions.labelStyle(.iconOnly)
                 }
                 .buttonStyle(.bordered)
 
@@ -60,6 +55,12 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 900, minHeight: 600)
+        .confirmationDialog("Clear the whole list?",
+                            isPresented: Binding(get: { !clearing.isEmpty }, set: { if !$0 { clearing = [] } })) {
+            Button("Clear All", role: .destructive) { [clearing] in manager.clear(clearing) }
+        } message: {
+            Text(clearAllMessage)
+        }
         .sheet(item: $manager.sheet) { sheet in
             switch sheet {
             case .add: AddDownloadView()
@@ -70,6 +71,31 @@ struct ContentView: View {
                 FormatPickerView(request: request).id(request.id)
             }
         }
+    }
+
+    private var listActions: some View {
+        HStack(spacing: 8) {
+            if manager.filter == .logs {
+                LogActions(log: manager.log)
+            } else {
+                Button("Resume All", systemImage: "play.fill") { manager.resumeAll() }
+                    .help("Resume All: continue all paused and failed downloads")
+                    .disabled(manager.resumableItems.isEmpty)
+                Button("Clear Completed", systemImage: "checkmark.circle") { manager.clearCompleted() }
+                    .help("Clear Completed: take finished downloads off this list. The files and the log are kept.")
+                    .disabled(!manager.hasCompleted)
+                if manager.filter == .all {
+                    Button("Clear All…", systemImage: "trash") { clearing = manager.clearableItems }
+                        .help("Clear All: empty this list, except downloads that are running. Finished files and the log are kept.")
+                        .disabled(manager.clearableItems.isEmpty)
+                }
+            }
+        }
+    }
+
+    private var clearAllMessage: String {
+        clearAllWarning(resumable: clearing.filter { !$0.isComplete && !$0.isCancelled }.count,
+                        running: manager.items.filter { $0.isActive }.count)
     }
 
     private func iconButton(_ icon: String, _ name: String, action: @escaping () -> Void) -> some View {
@@ -83,4 +109,18 @@ struct ContentView: View {
         .help(name)
         .accessibilityLabel(name)
     }
+}
+
+func clearAllWarning(resumable: Int, running: Int) -> String {
+    var lines: [String] = []
+    if resumable > 0 {
+        lines.append(resumable == 1 ? "1 unfinished download will lose its progress and can't be resumed."
+                                    : "\(resumable) unfinished downloads will lose their progress and can't be resumed.")
+    }
+    if running > 0 {
+        lines.append(running == 1 ? "1 download is still running and stays in the list."
+                                  : "\(running) downloads are still running and stay in the list.")
+    }
+    lines.append("Your finished files and the Logs tab are not affected.")
+    return lines.joined(separator: "\n")
 }
