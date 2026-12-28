@@ -35,6 +35,7 @@ struct NexaDownloaderApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         DownloadManager.shared.start()
+        SafariBridge.shared.start()
         // Let the app quit while a sheet such as the format picker is open.
         NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
             let window = note.object as? NSWindow

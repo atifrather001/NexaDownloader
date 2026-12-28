@@ -15,37 +15,28 @@ for arg in "$@"; do
   esac
 done
 
-# 1. Build the SwiftPM products
-if [ "$UNIVERSAL" -eq 1 ]; then
-  echo "==> Building universal SwiftPM package (arm64 + x86_64)..."
-  swift build -c "$BUILD_CONFIG" --arch arm64 --arch x86_64
-  BUILD_DIR="$ROOT/.build/apple/Products/Release"
-  if [ ! -x "$BUILD_DIR/NexaDownloader" ]; then
-    BUILD_DIR="$ROOT/.build/apple/Products/release"
-  fi
-else
-  echo "==> Building SwiftPM package ($BUILD_CONFIG)..."
-  swift build -c "$BUILD_CONFIG"
-  BUILD_DIR="$ROOT/.build/$BUILD_CONFIG"
-fi
+# 1. Build the SwiftPM products and the Safari extension, for each processor type.
+# (Building both at once with "swift build --arch … --arch …" would need Xcode.)
+if [ "$UNIVERSAL" -eq 1 ]; then ARCHS=(arm64 x86_64); else ARCHS=("$(uname -m)"); fi
+BUILD="$ROOT/.build/bundle"
+rm -rf "$BUILD"
+mkdir -p "$BUILD"
 
-if [ ! -d "$BUILD_DIR" ]; then
-  echo "ERROR: build output directory not found: $BUILD_DIR" >&2
-  exit 1
-fi
-APP_BIN="$BUILD_DIR/NexaDownloader"
-if [ ! -x "$APP_BIN" ]; then APP_BIN="$BUILD_DIR/NexaDownloaderApp"; fi
-HOST_BIN="$BUILD_DIR/NexaDownloaderHost"
-if [ ! -x "$HOST_BIN" ]; then HOST_BIN="$BUILD_DIR/NativeMessagingHost"; fi
-
-if [ ! -x "$APP_BIN" ]; then
-  echo "ERROR: App binary not found at $APP_BIN" >&2
-  exit 1
-fi
-if [ ! -x "$HOST_BIN" ]; then
-  echo "ERROR: Host binary not found at $HOST_BIN" >&2
-  exit 1
-fi
+for arch in "${ARCHS[@]}"; do
+  echo "==> Building for $arch..."
+  swift build -c "$BUILD_CONFIG" --triple "$arch-apple-macosx14.0"
+  BUILD_DIR="$(swift build -c "$BUILD_CONFIG" --triple "$arch-apple-macosx14.0" --show-bin-path)"
+  cp "$BUILD_DIR/NexaDownloader" "$BUILD/NexaDownloader-$arch"
+  cp "$BUILD_DIR/NexaDownloaderHost" "$BUILD/NexaDownloaderHost-$arch"
+  # An app extension has no main(): the system starts it at NSExtensionMain.
+  swiftc -O -swift-version 5 -parse-as-library -application-extension \
+    -target "$arch-apple-macosx14.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -module-name NexaDownloaderSafari -Xlinker -e -Xlinker _NSExtensionMain \
+    -o "$BUILD/NexaDownloaderSafari-$arch" "$ROOT"/Sources/SafariExtension/*.swift
+done
+for name in NexaDownloader NexaDownloaderHost NexaDownloaderSafari; do
+  lipo -create "$BUILD/$name"-* -output "$BUILD/$name"
+done
 
 # 2. Assemble the .app bundle
 APP_NAME="NexaDownloader.app"
@@ -59,8 +50,7 @@ rm -rf "$APP_ROOT"
 mkdir -p "$MACOS" "$RESOURCES"
 
 # Copy binaries
-cp "$APP_BIN" "$MACOS/NexaDownloader"
-cp "$HOST_BIN" "$MACOS/NexaDownloaderHost"
+cp "$BUILD/NexaDownloader" "$BUILD/NexaDownloaderHost" "$MACOS/"
 chmod +x "$MACOS/NexaDownloader" "$MACOS/NexaDownloaderHost"
 
 # Copy Info.plist
@@ -80,8 +70,21 @@ if [ -d "$RESOURCE_BUNDLE" ]; then
   cp -R "$RESOURCE_BUNDLE" "$RESOURCES/"
 fi
 
+# The Safari extension: the same files as for Chrome, inside the app.
+APPEX="$CONTENTS/PlugIns/NexaDownloaderSafari.appex/Contents"
+mkdir -p "$APPEX/MacOS"
+cp "$BUILD/NexaDownloaderSafari" "$APPEX/MacOS/"
+cp "$ROOT/Resources/Safari/Info.plist" "$APPEX/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  plutil -insert "$key" -string "$(plutil -extract "$key" raw "$CONTENTS/Info.plist")" "$APPEX/Info.plist"
+done
+cp -R "$ROOT/extension" "$APPEX/Resources"
+plutil -remove key "$APPEX/Resources/manifest.json"   # Chrome's fixed extension ID
+
 # PkgInfo
 echo "APPL????" > "$CONTENTS/PkgInfo"
+
+"$ROOT/sign-app.sh" "$APP_ROOT"
 
 echo "==> Done: $APP_ROOT"
 echo "    Run ./install.sh to install it and connect the browsers."

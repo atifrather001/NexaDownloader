@@ -97,6 +97,21 @@
     return bytes.toFixed(bytes < 10 && i > 1 ? 1 : 0) + " " + units[i];
   }
 
+  // Safari stops the background script while a menu is open, so there every
+  // request is a message of its own instead of part of one connection.
+  const SAFARI = chrome.runtime.getURL("").startsWith("safari-web-extension:");
+
+  async function requestInSafari(message, isClosed) {
+    // Reading the formats takes a while: ask again until they are ready.
+    if (message.action === "formats") message = { ...message, token: Date.now() + "-" + Math.random() };
+    while (!isClosed()) {
+      const response = await chrome.runtime.sendMessage(message);
+      if (!response) return { ok: false, message: "NexaDownloader did not answer. Try again." };
+      if (!response.pending) return response;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+
   let openMenu = null;
 
   class Menu {
@@ -126,6 +141,8 @@
     }
 
     request(message) {
+      const outdated = { ok: false, message: "Reload this page to use the updated NexaDownloader extension." };
+      if (SAFARI) return requestInSafari(message, () => this.closed).catch(() => outdated);
       return new Promise((resolve) => {
         if (this.closed) return;
         try {
@@ -145,7 +162,7 @@
           this.port.postMessage(message);
         } catch (_) {
           // The extension was updated after this page was opened.
-          resolve({ ok: false, message: "Reload this page to use the updated NexaDownloader extension." });
+          resolve(outdated);
         }
       });
     }

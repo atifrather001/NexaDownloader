@@ -10,13 +10,19 @@ let package = Package(
     ],
     dependencies: [],
     targets: [
+        .target(
+            name: "BrowserRequests",
+            path: "Sources/BrowserRequests"
+        ),
         .executableTarget(
             name: "NexaDownloaderApp",
+            dependencies: ["BrowserRequests"],
             path: "Sources/NexaDownloaderApp",
             resources: [.process("Resources")]
         ),
         .executableTarget(
             name: "NativeMessagingHost",
+            dependencies: ["BrowserRequests"],
             path: "Sources/NativeMessagingHost"
         ),
     ]

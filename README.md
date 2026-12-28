@@ -16,6 +16,7 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 - **Segmented downloads**: split a file into 1–32 parallel connections (IDM-like), each writing into its own part of the file.
 - **Pause / resume / cancel** individual or all downloads.
 - **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
+- **Safari**: the same button and menu, from an extension inside the app. See [Safari](#safari).
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
 - **YouTube & streaming sites**: when a video page is detected, NexaDownloader uses yt-dlp to list **all available formats** and lets you pick:
   - **Video resolutions**, ordered highest → lowest (1080p, 720p, 480p, …)
@@ -53,7 +54,7 @@ Every push to `main` is built on a GitHub macOS runner (universal: Apple Silicon
    bash install-release.sh
    ```
 
-   This copies the app to `/Applications`, removes the download quarantine flag, ad-hoc signs it locally, registers the native-messaging host, and opens the extension folder + `chrome://extensions`.
+   This copies the app to `/Applications`, removes the download quarantine flag, registers the native-messaging host, and opens the extension folder + `chrome://extensions`.
 3. Load the folder the script prints (`~/Library/Application Support/NexaDownloader/extension`) via **Load unpacked**.
 
 4. Install YouTube helpers (optional, for streaming sites): `brew install yt-dlp ffmpeg`.
@@ -115,6 +116,22 @@ Without `--sign`, the app gets an ad-hoc signature, which is enough on your own 
 The extension has a fixed ID, so there is nothing else to configure. After updating the code,
 click the extension's **Reload** button.
 
+## Safari
+
+The Safari extension is part of `NexaDownloader.app`, so installing the app installs it. To turn it on:
+
+1. Open the app once, then open Safari.
+2. **Safari > Settings > Advanced**: tick **Show features for web developers**. (Once.)
+3. **Settings > Developer**: tick **Allow unsigned extensions** and confirm with your password.
+4. **Settings > Extensions**: tick **NexaDownloader**, then choose **Always Allow on Every Website**. Reload open pages.
+
+Safari switches **Allow unsigned extensions** off again whenever it quits, so repeat step 3 after reopening Safari.
+[Only a signed extension avoids that](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension):
+with a paid Apple Developer account, sign with a Developer ID (`./install.sh --sign …`) and notarize the app (Safari 18.4 or later).
+
+To install on another Mac, build a version for both processor types with `./make_app_bundle.sh --universal`. It needs only the
+Command Line Tools, not Xcode.
+
 ## How it works
 
 - `Sources/NexaDownloaderApp/` — the SwiftUI macOS app (main window, download list, settings, about, format picker).
@@ -125,6 +142,9 @@ click the extension's **Reload** button.
 - `YtDlp.swift` — lists formats with yt-dlp and downloads the chosen ones, with progress and pause/resume.
 - `NativeMessagingHost` — a small stdio bridge. Chrome/Edge send it JSON; it launches
   the app via `nexadownload://download?url=...`.
+- `BrowserRequests` — answers the extension's requests; shared by the native host and the app.
+- `SafariExtension` + `SafariBridge.swift` — Safari runs its extension in a sandbox, so it passes each request to the app
+  over a local message port, and starts the app in the background if needed.
 - `extension/` — Manifest V3 content script + background worker. The content script
   injects a floating **"Nexa" button** over `<video>` elements (top-right of the video).
   Clicking opens a menu under the button. The native host fills it by running

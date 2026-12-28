@@ -6,6 +6,17 @@
 
 const HOST = "com.nexadownloader.host";
 
+// Adds what only the browser knows about the page.
+function prepare(request, tab) {
+  const message = { ...request };
+  if (message.action === "formats" || (message.action === "download" && !message.format)) {
+    // The tab's title: an embedded player's own title is rarely useful.
+    message.title = (tab && tab.title) || message.title;
+  }
+  if (message.action === "download") message.id = crypto.randomUUID();
+  return message;
+}
+
 chrome.runtime.onConnect.addListener((page) => {
   if (page.name !== "nexa") return;
   const native = chrome.runtime.connectNative(HOST);
@@ -23,13 +34,16 @@ chrome.runtime.onConnect.addListener((page) => {
   page.onDisconnect.addListener(() => native.disconnect());
 
   page.onMessage.addListener((request) => {
-    const message = { ...request };
-    if (message.action === "formats" || (message.action === "download" && !message.format)) {
-      // The tab's title: an embedded player's own title is rarely useful.
-      const tab = page.sender.tab;
-      message.title = (tab && tab.title) || message.title;
-    }
-    if (message.action === "download") message.id = crypto.randomUUID();
-    native.postMessage(message);
+    native.postMessage(prepare(request, page.sender.tab));
   });
+});
+
+// Safari has no native host process: each request goes to the extension part of
+// NexaDownloader.app and gets one answer.
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  chrome.runtime.sendNativeMessage(HOST, prepare(request, sender.tab), (response) => {
+    const error = chrome.runtime.lastError;
+    sendResponse(response || { ok: false, message: (error && error.message) || "NexaDownloader stopped responding." });
+  });
+  return true; // answered later
 });

@@ -44,9 +44,11 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
     sudo cp -R "$APP_SRC" "$APP_DST"
     sudo chown -R "$(whoami)" "$APP_DST" 2>/dev/null || true
   fi
-  # Remove the download quarantine flag and ad-hoc sign locally.
+  # Remove the download quarantine flag. The app is already signed; signing it
+  # again with --deep would break the Safari extension.
   xattr -dr com.apple.quarantine "$APP_DST" 2>/dev/null || true
-  codesign --force --deep --sign - "$APP_DST" >/dev/null 2>&1 || true
+  codesign --verify --deep --strict "$APP_DST"
+  open -g "$APP_DST"   # also tells Safari about the extension
   echo "    Installed: $APP_DST"
 fi
 

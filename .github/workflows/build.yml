@@ -31,11 +31,11 @@ jobs:
         run: |
           lipo -info NexaDownloader.app/Contents/MacOS/NexaDownloader
           lipo -info NexaDownloader.app/Contents/MacOS/NexaDownloaderHost
+          lipo -info NexaDownloader.app/Contents/PlugIns/NexaDownloaderSafari.appex/Contents/MacOS/NexaDownloaderSafari
           ls -la NexaDownloader.app/Contents/MacOS NexaDownloader.app/Contents/Resources
 
-      - name: Ad-hoc codesign
+      - name: Verify signature
         run: |
-          codesign --force --deep --sign - NexaDownloader.app
           codesign --verify --deep --strict NexaDownloader.app
 
       - name: Package release folder

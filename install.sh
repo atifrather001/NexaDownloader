@@ -35,7 +35,8 @@ for _ in 1 2 3 4 5 6; do pgrep -x NexaDownloader >/dev/null || break; /bin/sleep
 pkill -x NexaDownloader || true
 rm -rf "$APP_DST"
 cp -a "$APP_SRC" "$APP_DST"
-codesign --force --deep --sign "$SIGN_ID" --entitlements "$ROOT/Resources/Entitlements.plist" "$APP_DST"
+"$ROOT/sign-app.sh" "$APP_DST" "$SIGN_ID"
+open -g "$APP_DST"   # also tells Safari about the extension
 
 echo "==> Connecting the browser extension to the app..."
 bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}"
@@ -45,3 +46,5 @@ echo "==> Load the extension once in each browser:"
 echo "    chrome://extensions (or edge://, brave://) -> Developer mode -> Load unpacked ->"
 echo "    $ROOT/extension"
 echo "    If it is already loaded from this folder, click its Reload button."
+echo ""
+echo "==> Safari: see \"Safari\" in README.md for how to turn the extension on."
