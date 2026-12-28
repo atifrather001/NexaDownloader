@@ -39,7 +39,29 @@ speed limits, a right-aligned Settings button, and an About screen styled like y
 
 ## Build & Install
 
-### Quick start (macOS)
+### Prebuilt release (no Swift toolchain needed)
+
+Every push to `main` is built on a GitHub macOS runner (universal: Apple Silicon + Intel). Download the latest release from:
+
+**https://github.com/atifrather001/NexaDownloader/releases/latest**
+
+1. Download `NexaDownloader-macOS.zip` and unzip it.
+2. Open Terminal in the unzipped `NexaDownloader-macOS` folder and run:
+
+   ```bash
+   bash install-release.sh
+   ```
+
+   This copies the app to `/Applications`, removes the download quarantine flag, ad-hoc signs it locally, registers the native-messaging host, and opens the extension folder + `chrome://extensions`.
+3. If the extension isn't loaded yet, load the folder the script prints (`~/Library/Application Support/NexaDownloader/extension`) via **Load unpacked**, then run:
+
+   ```bash
+   bash install-release.sh --register-only
+   ```
+
+4. Install YouTube helpers (optional, for streaming sites): `brew install yt-dlp ffmpeg`.
+
+### Quick start (build from source, macOS)
 
 ```bash
 git clone https://github.com/atifrather001/NexaDownloader.git

@@ -7,12 +7,32 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_CONFIG="release"
+UNIVERSAL=0
+for arg in "$@"; do
+  case "$arg" in
+    --universal) UNIVERSAL=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
 
 # 1. Build the SwiftPM products
-echo "==> Building SwiftPM package ($BUILD_CONFIG)..."
-swift build -c "$BUILD_CONFIG"
+if [ "$UNIVERSAL" -eq 1 ]; then
+  echo "==> Building universal SwiftPM package (arm64 + x86_64)..."
+  swift build -c "$BUILD_CONFIG" --arch arm64 --arch x86_64
+  BUILD_DIR="$ROOT/.build/apple/Products/Release"
+  if [ ! -x "$BUILD_DIR/NexaDownloader" ]; then
+    BUILD_DIR="$ROOT/.build/apple/Products/release"
+  fi
+else
+  echo "==> Building SwiftPM package ($BUILD_CONFIG)..."
+  swift build -c "$BUILD_CONFIG"
+  BUILD_DIR="$ROOT/.build/$BUILD_CONFIG"
+fi
 
-BUILD_DIR="$ROOT/.build/$BUILD_CONFIG"
+if [ ! -d "$BUILD_DIR" ]; then
+  echo "ERROR: build output directory not found: $BUILD_DIR" >&2
+  exit 1
+fi
 APP_BIN="$BUILD_DIR/NexaDownloader"
 if [ ! -x "$APP_BIN" ]; then APP_BIN="$BUILD_DIR/NexaDownloaderApp"; fi
 HOST_BIN="$BUILD_DIR/NexaDownloaderHost"
