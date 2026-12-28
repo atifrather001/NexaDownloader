@@ -50,7 +50,7 @@ extension DownloadManager {
                                             userInfo: [NSLocalizedDescriptionKey: "yt-dlp -F failed: \(es)"])))
                 return
             }
-            completion(.success(parseFormatList(text)))
+            completion(.success(self.parseFormatList(text)))
         }
         do {
             try process.run()

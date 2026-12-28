@@ -333,7 +333,7 @@ final class DownloadManager: ObservableObject {
             .queryItems?.first(where: { $0.name == "segments" })?.value.flatMap(Int.init)
 
         // Streaming site + yt-dlp enabled → let the user pick resolution/audio/subs.
-        if useYtDlp && shouldUseYtDlp(for: downloadURL) {
+        if useYtDlp && shouldUseYtDlp(downloadURL) {
             let item = DownloadItem(url: downloadURL)
             if let referrer, !referrer.isEmpty { item.suggestedFilename = referrer }
             if let title, !title.isEmpty { item.suggestedFilename = title }
@@ -573,7 +573,7 @@ final class DownloadTask {
     }
 
     func run() {
-        if manager.useYtDlp && manager.shouldUseYtDlp(for: item.url) {
+        if manager.useYtDlp && manager.shouldUseYtDlp(item.url) {
             item.status = .resolving
             manager.saveDownloads()
             resolveWithYtDlp { [weak self] result in
