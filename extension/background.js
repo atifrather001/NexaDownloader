@@ -33,6 +33,7 @@ chrome.runtime.onConnect.addListener((page) => {
     page.disconnect();
   });
   page.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError; // set when the page went into the back/forward cache; Chrome reports it if unread
     native.disconnect();
     useUpdatedFiles();
   });

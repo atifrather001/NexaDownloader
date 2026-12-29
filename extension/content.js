@@ -759,6 +759,8 @@
   // Throttled listeners; cheap on any site.
   window.addEventListener("scroll", schedulePosition, { passive: true, capture: true });
   window.addEventListener("wheel", () => { held = null; }, { passive: true, capture: true });
+  // Shown again with Back: the menu's connection ended when the page was left.
+  window.addEventListener("pageshow", (e) => { if (e.persisted && openMenu) openMenu.close(); });
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("pointerover", schedulePosition, { passive: true });
 
