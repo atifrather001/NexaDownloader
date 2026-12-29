@@ -97,6 +97,9 @@ if [ -d "$RESOURCE_BUNDLE" ]; then
   cp -R "$RESOURCE_BUNDLE" "$RESOURCES/NexaDownloader_NexaDownloaderApp.bundle"
 fi
 
+# The extension for Chrome, Edge and Brave. The app puts it in place when it opens.
+cp -R "$ROOT/extension" "$RESOURCES/extension"
+
 # The Safari extension: the same files as for Chrome, inside the app.
 APPEX="$CONTENTS/PlugIns/NexaDownloaderSafari.appex/Contents"
 mkdir -p "$APPEX/MacOS"

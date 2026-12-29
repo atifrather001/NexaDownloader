@@ -101,6 +101,19 @@ struct SettingsView: View {
 
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text("Browser Extension").font(.headline)
+                    Text("For Chrome, Edge and Brave: on the extensions page, turn on Developer mode, click Load unpacked and choose this folder.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("Show Folder") { BrowserSetup.showExtensionFolder() }
+                    .disabled(!BrowserSetup.hasExtensionFolder)
+                    .help(BrowserSetup.hasExtensionFolder ? "" : "Open NexaDownloader from Applications first")
+            }
+
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Updates").font(.headline)
                     Text("Version \(Updater.currentVersion)").font(.caption).foregroundStyle(.secondary)
                 }

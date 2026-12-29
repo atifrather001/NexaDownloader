@@ -60,14 +60,16 @@ Releases are universal (Apple silicon and Intel). Download the latest one from:
 **https://github.com/atifrather001/NexaDownloader/releases/latest**
 
 1. Download `NexaDownloader-macOS.zip` and unzip it.
-2. Open Terminal in the unzipped `NexaDownloader-macOS` folder and run:
+2. Drag `NexaDownloader.app` into **Applications** and open it. The first time, macOS blocks it because it isn't notarized: go to
+   **System Settings > Privacy & Security** and click **Open Anyway**. Each time it opens, the app connects itself to Chrome, Edge and Brave.
+3. In the browser, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the folder that
+   **Settings > Browser Extension > Show Folder** opens (`~/Library/Application Support/NexaDownloader/extension`).
+
+   Or let Terminal do steps 2 and 3 up to **Load unpacked**: in the unzipped `NexaDownloader-macOS` folder, run
 
    ```bash
    bash install-release.sh
    ```
-
-   This copies the app to `/Applications`, removes the download quarantine flag, registers the native-messaging host, and opens the extension folder + `chrome://extensions`.
-3. Load the folder the script prints (`~/Library/Application Support/NexaDownloader/extension`) via **Load unpacked**.
 
 4. Install YouTube helpers (optional, for streaming sites): `brew install yt-dlp ffmpeg`.
 
@@ -156,6 +158,7 @@ needs Xcode installed; the script uses it automatically.
 - `YtDlp.swift` — lists formats with yt-dlp and downloads the chosen ones, with progress and pause/resume.
 - `Playlists.swift` + `PlaylistView.swift` — lists playlists and channels with yt-dlp. The videos take turns (`DownloadEngine.swift`).
 - `Schedule.swift` — the start-time controls. The app's one-second timer starts what is due.
+- `BrowserSetup.swift` — connects Chrome, Edge and Brave when the app opens from Applications.
 - `Notices.swift` — messages above the list, such as steps left after an update.
 - `NativeMessagingHost` — a small stdio bridge. Chrome/Edge send it JSON; it launches
   the app via `nexadownload://download?url=...`.

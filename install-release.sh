@@ -137,7 +137,6 @@ if [ "$REGISTER_ONLY" -eq 0 ]; then
   xattr -dr com.apple.quarantine "$APP_DST" 2>/dev/null || true
   codesign --verify --deep --strict "$APP_DST"
   forget_old_permission "$OLD_SIGNATURE"
-  [ "$UPDATE" -eq 1 ] || open -g "$APP_DST"   # also tells Safari about the extension
   echo "    Installed: $APP_DST"
 fi
 
@@ -177,6 +176,9 @@ else
 fi
 
 [ "$UPDATE" -eq 0 ] || exit 0   # the browsers are already set up
+
+# Last, because the app checks the same files when it opens. Also tells Safari about the extension.
+[ "$REGISTER_ONLY" -eq 1 ] || open -g "$APP_DST"
 
 echo ""
 echo "==> Next steps:"

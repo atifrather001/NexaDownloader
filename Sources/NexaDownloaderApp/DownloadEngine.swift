@@ -378,6 +378,7 @@ final class DownloadManager: ObservableObject {
     func start() {
         for item in items where item.isActive { startOrQueue(item) }
         UpdateSteps.show(in: self)
+        BrowserSetup.run(in: self)
     }
 
     /// Called when the app quits. Active items keep their status so they resume next launch.

@@ -49,10 +49,10 @@ rm -rf "$APP_DST"
 cp -a "$APP_SRC" "$APP_DST"
 "$ROOT/sign-app.sh" "$APP_DST" "$SIGN_ID"
 forget_old_permission "$OLD_SIGNATURE"
-open -g "$APP_DST"   # also tells Safari about the extension
 
 echo "==> Connecting the browser extension to the app..."
 bash "$ROOT/register-host.sh" "${REGISTER_ARGS[@]}"
+open -g "$APP_DST"   # last, because it checks the same files; also tells Safari about the extension
 
 echo ""
 echo "==> Load the extension once in each browser:"
