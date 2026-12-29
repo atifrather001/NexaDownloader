@@ -4,9 +4,13 @@
   <img src="Resources/AppIcon.png" width="180" alt="NexaDownloader 3D app icon" />
 </p>
 
-An original macOS download manager for **Intel and Apple Silicon Macs** (Mac Studio, MacBook Pro, etc.).
-It downloads files from YouTube and other sites using segmented multi-connection downloads, with pause/resume,
-speed limits, and one-click updates.
+NexaDownloader is a free, open source download manager for Mac, on **Apple silicon and Intel**. If you used Internet
+Download Manager (IDM) on Windows and want something similar on macOS, it splits each file into up to 32 connections,
+pauses and resumes, limits speed, and starts downloads at a set time. Its extension for Chrome, Edge, Brave and Safari
+also saves videos, playlists and subtitles from YouTube and other sites.
+
+**[Download NexaDownloader for Mac](https://github.com/atifrather001/NexaDownloader/releases/latest)** (macOS 14 or later),
+then follow [Build & Install](#build--install).
 
 > **Not a clone of Internet Download Manager.** This is a from-scratch, original app built for macOS. It is not
 > affiliated with Tonec / IDM, and no IDM code or assets were used or reverse-engineered.
