@@ -11,6 +11,9 @@ struct SettingsView: View {
     @State private var youTubeBrowser: CookieBrowser?
     @State private var missedSchedule = Schedule.Missed.start
     @State private var keepAwake = true
+    @State private var plexDirectPlay = false
+    @State private var boostVolume = false
+    @State private var volumeGain = 3.0
     @State private var maxSpeed = "" // KB/s, empty = unlimited
 
     var body: some View {
@@ -18,7 +21,8 @@ struct SettingsView: View {
             Text("Settings").font(.title2).bold()
             Divider()
 
-            VStack(alignment: .leading, spacing: 12) {
+            // Scrolls on small screens, so that Save stays within reach.
+            ScrollView { VStack(alignment: .leading, spacing: 12) {
                 settingsSection(title: "Downloads") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -61,6 +65,25 @@ struct SettingsView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
 
+                settingsSection(title: "Finished Videos") {
+                    Toggle("Make videos direct play in Plex", isOn: $plexDirectPlay)
+                    HStack {
+                        Toggle("Raise the volume", isOn: $boostVolume)
+                        Spacer()
+                        Stepper(value: $volumeGain, in: VideoOptions.gainRange, step: 0.5) {
+                            Text(VideoOptions.gainText(volumeGain)).monospacedDigit()
+                        }
+                        .disabled(!boostVolume)
+                    }
+                    Text("Done after each download, and only as far as needed. Videos ready for Plex get “[Plex]” in their name. HDR and Dolby Vision pictures are never converted.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if plexDirectPlay || boostVolume, Tools.find("ffmpeg") == nil || Tools.find("ffprobe") == nil {
+                        Text("This needs ffmpeg. In Terminal, run: brew install ffmpeg")
+                            .font(.caption2).foregroundStyle(.orange).textSelection(.enabled)
+                    }
+                }
+
                 settingsSection(title: "Scheduled Downloads") {
                     Picker("If a start time is missed", selection: $missedSchedule) {
                         ForEach(Schedule.Missed.allCases) { Text($0.label).tag($0) }
@@ -97,7 +120,8 @@ struct SettingsView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
+            }.padding(.trailing, 4) }
+            .frame(height: min(710, (NSScreen.main?.visibleFrame.height ?? 900) - 270))
 
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -129,6 +153,9 @@ struct SettingsView: View {
             youTubeBrowser = Preferences.shared.youTubeBrowser
             missedSchedule = Preferences.shared.missedSchedule
             keepAwake = Preferences.shared.keepAwakeForSchedule
+            plexDirectPlay = Preferences.shared.plexDirectPlay
+            boostVolume = Preferences.shared.boostVolume
+            volumeGain = Preferences.shared.volumeGain
             maxSpeed = manager.maxSpeedKBps == nil ? "" : "\(manager.maxSpeedKBps!)"
         }
     }
@@ -149,6 +176,9 @@ struct SettingsView: View {
         Preferences.shared.youTubeBrowser = youTubeBrowser
         Preferences.shared.missedSchedule = missedSchedule
         Preferences.shared.keepAwakeForSchedule = keepAwake
+        Preferences.shared.plexDirectPlay = plexDirectPlay
+        Preferences.shared.boostVolume = boostVolume
+        Preferences.shared.volumeGain = volumeGain
         manager.maxSpeedKBps = maxSpeed.isEmpty ? nil : Int(maxSpeed)
     }
 }

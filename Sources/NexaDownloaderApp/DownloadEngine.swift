@@ -41,6 +41,13 @@ final class DownloadItem: ObservableObject, Identifiable {
     var partURL: URL?
     var validator: String?
 
+    /// The finished download, while it is being converted (see Plex.swift).
+    var convertingFile: URL?
+    /// What the app is doing with it, and how far it is.
+    @Published var conversion: (label: String, progress: Double?)?
+    /// What was done to the finished file, or why nothing was.
+    @Published var note: String?
+
     enum Status: String, Codable {
         case scheduled, queued, resolving, downloading, paused, merging, completed, failed
     }
@@ -56,6 +63,7 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     var progress: Double {
         if status == .completed { return 1 }
+        if status == .merging, let conversion { return conversion.progress ?? 0 }
         guard totalBytes > 0 else { return 0 }
         return min(Double(downloadedBytes) / Double(totalBytes), 1)
     }
@@ -115,7 +123,9 @@ final class DownloadItem: ObservableObject, Identifiable {
         case .queued: return playlist == nil ? "Queued" : "Waiting for its turn"
         case .scheduled: return startAt.map { "Starts \(Schedule.text($0))" } ?? "Scheduled"
         case .resolving: return "Connecting…"
-        case .merging: return "Finishing…"
+        case .merging:
+            guard let conversion else { return "Finishing…" }
+            return "\(conversion.label)…" + (conversion.progress.map { " \(Int($0 * 100))%" } ?? "")
         case .downloading: return totalBytes > 0 ? "\(Int(progress * 100))%" : "Downloading…"
         }
     }
@@ -128,7 +138,7 @@ final class DownloadItem: ObservableObject, Identifiable {
                        totalBytes: totalBytes, downloadedBytes: downloadedBytes,
                        status: status, error: error,
                        segments: segments, partURL: partURL, validator: validator,
-                       playlist: playlist, startAt: startAt)
+                       playlist: playlist, startAt: startAt, convertingFile: convertingFile, note: note)
     }
 
     convenience init(record r: DownloadRecord) {
@@ -147,6 +157,8 @@ final class DownloadItem: ObservableObject, Identifiable {
         validator = r.validator
         playlist = r.playlist
         startAt = r.startAt
+        convertingFile = r.convertingFile
+        note = r.note
     }
 }
 
@@ -171,6 +183,9 @@ struct DownloadRecord: Codable {
     // Since 1.5; missing in older lists.
     let playlist: PlaylistMembership?
     let startAt: Date?
+    // Since 1.6.
+    let convertingFile: URL?
+    let note: String?
 }
 
 // MARK: - Transfers
@@ -179,7 +194,11 @@ enum TransferEvent {
     case started(filename: String, total: Int64, partURL: URL?, validator: String?)
     case progress(downloaded: Int64, total: Int64, segments: [Segment])
     case finishing
-    case finished(URL)
+    /// `isNew` is false if the file was already in the folder.
+    case finished(URL, isNew: Bool)
+    /// Work on the finished file, and how far it is if that is known.
+    case processing(String, Double?)
+    case processed(URL, note: String?)
     /// `affectsAll`: other downloads from this site would fail in the same way right now.
     case failed(String, affectsAll: Bool = false)
     /// The link led to a web page instead of a file.
@@ -266,6 +285,22 @@ final class Preferences {
     var keepAwakeForSchedule: Bool {
         get { ud.object(forKey: "keepAwakeForSchedule") as? Bool ?? true }
         set { ud.set(newValue, forKey: "keepAwakeForSchedule") }
+    }
+    var plexDirectPlay: Bool {
+        get { ud.bool(forKey: "plexDirectPlay") }
+        set { ud.set(newValue, forKey: "plexDirectPlay") }
+    }
+    var boostVolume: Bool {
+        get { ud.bool(forKey: "boostVolume") }
+        set { ud.set(newValue, forKey: "boostVolume") }
+    }
+    /// In dB. Without distortion: see the limiter in Plex.swift.
+    var volumeGain: Double {
+        get {
+            let gain = ud.double(forKey: "volumeGain")
+            return VideoOptions.gainRange.contains(gain) ? gain : 3
+        }
+        set { ud.set(newValue, forKey: "volumeGain") }
     }
     private init() {}
 }
@@ -545,6 +580,7 @@ final class DownloadManager: ObservableObject {
     func cancel(_ item: DownloadItem) {
         guard item.isControllable else { return }
         stopTransfer(for: item)
+        if keepUnconverted(item) { return }
         discardPartialData(for: item)
         item.startAt = nil
         item.error = DownloadItem.cancelled
@@ -553,7 +589,7 @@ final class DownloadManager: ObservableObject {
 
     func remove(_ item: DownloadItem) {
         stopTransfer(for: item)
-        if !item.isComplete { discardPartialData(for: item) }
+        if !item.isComplete, !keepUnconverted(item) { discardPartialData(for: item) }
         items.removeAll { $0.id == item.id }
         saveDownloads()
     }
@@ -588,7 +624,7 @@ final class DownloadManager: ObservableObject {
     /// started again since they were chosen are left alone. Finished files and the log are kept.
     func clear(_ chosen: [DownloadItem]) {
         let ids = Set(chosen.filter { !isRunning($0) }.map(\.id))
-        for item in items where ids.contains(item.id) && !item.isComplete { discardPartialData(for: item) }
+        for item in items where ids.contains(item.id) && !item.isComplete && !keepUnconverted(item) { discardPartialData(for: item) }
         items.removeAll { ids.contains($0.id) }
         saveDownloads()
     }
@@ -685,6 +721,10 @@ final class DownloadManager: ObservableObject {
         item.error = nil
         item.startAt = nil
         item.destinationURL = nil
+        item.note = nil
+
+        // Tagged files have another name than yt-dlp would look for.
+        if item.convertingFile == nil, let file = taggedFile(for: item) { return complete(item, file: file) }
 
         // Weak box so the handler can recognise events from a transfer that was replaced.
         final class Box { weak var transfer: Transfer? }
@@ -695,7 +735,10 @@ final class DownloadManager: ObservableObject {
             self.handle(event, for: item)
         }
         let transfer: Transfer
-        if let job = item.ytDlpJob {
+        if let file = item.convertingFile {
+            // If both were switched off in the meantime, the file is only looked at.
+            transfer = VideoTransfer(file: file, options: .current ?? VideoOptions(plex: false, gain: 0), handler: handler)
+        } else if let job = item.ytDlpJob {
             transfer = YtDlpTransfer(url: item.url, job: job, folder: item.folder,
                                      tempFolder: ytDlpTempFolder(for: item),
                                      maxSpeedKBps: maxSpeedKBps, handler: handler)
@@ -704,8 +747,41 @@ final class DownloadManager: ObservableObject {
         }
         box.transfer = transfer
         transfers[item.id] = transfer
-        setStatus(.resolving, for: item)
+        setStatus(item.convertingFile == nil ? .resolving : .merging, for: item)
         transfer.start()
+    }
+
+    /// The video of a playlist that was downloaded and tagged for Plex before, if it is still there.
+    private func taggedFile(for item: DownloadItem) -> URL? {
+        guard item.playlist != nil, let job = item.ytDlpJob, job.hasVideo else { return nil }
+        return log.entries.last {
+            $0.source == item.url && $0.folder == item.folder.path
+                && $0.file.deletingPathExtension().lastPathComponent.hasSuffix(VideoOptions.tag)
+                && FileManager.default.fileExists(atPath: $0.file.path)
+        }?.file
+    }
+
+    private func complete(_ item: DownloadItem, file: URL) {
+        item.destinationURL = file
+        item.convertingFile = nil
+        item.conversion = nil
+        item.partURL = nil
+        item.segments = []
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value
+        if let size { item.totalBytes = size; item.downloadedBytes = size }
+        item.status = .completed
+        log.add(item)
+        setStatus(.completed, for: item)
+    }
+
+    /// Cancelling during the conversion only skips that: the download itself was finished.
+    private func keepUnconverted(_ item: DownloadItem) -> Bool {
+        guard let file = item.convertingFile, FileManager.default.fileExists(atPath: file.path) else { return false }
+        item.error = nil
+        item.startAt = nil
+        item.note = "Kept as downloaded"
+        complete(item, file: file)
+        return true
     }
 
     private func handle(_ event: TransferEvent, for item: DownloadItem) {
@@ -723,18 +799,23 @@ final class DownloadManager: ObservableObject {
             if item.status != .downloading { setStatus(.downloading, for: item) }
         case .finishing:
             setStatus(.merging, for: item)
-        case .finished(let url):
+        case .finished(let url, let isNew):
             transfers[item.id] = nil
             if item.playlist != nil { endTurn(); failuresInARow = 0 }
-            item.destinationURL = url
+            if item.ytDlpJob != nil { try? FileManager.default.removeItem(at: ytDlpTempFolder(for: item)) }
+            // A file that was already there has had its turn, and would get louder every time.
+            guard isNew, VideoOptions.current != nil, VideoOptions.isVideo(url) else { return complete(item, file: url) }
+            item.filename = url.lastPathComponent
             item.partURL = nil
             item.segments = []
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
-            if let size { item.totalBytes = size; item.downloadedBytes = size }
-            if item.ytDlpJob != nil { try? FileManager.default.removeItem(at: ytDlpTempFolder(for: item)) }
-            item.status = .completed
-            log.add(item)
-            setStatus(.completed, for: item)
+            item.convertingFile = url
+            begin(item)
+        case .processing(let label, let progress):
+            item.conversion = (label, progress)
+        case .processed(let url, let note):
+            transfers[item.id] = nil
+            item.note = note
+            complete(item, file: url)
         case .webPage:
             stopTransfer(for: item)
             if useYtDlp && !withoutPicker.contains(item.id) {
@@ -750,6 +831,7 @@ final class DownloadManager: ObservableObject {
             }
         case .failed(let message, let affectsAll):
             stopTransfer(for: item)
+            item.convertingFile = nil   // it is gone, so Resume downloads it again
             item.error = message
             if item.playlist != nil && affectsAll {
                 setStatus(.paused, for: item)   // nothing is wrong with this video, so keep it with the others
@@ -771,6 +853,7 @@ final class DownloadManager: ObservableObject {
         let segments = transfer.stop()
         item.segments = segments
         item.speedBytesPerSecond = 0
+        item.conversion = nil
         if !segments.isEmpty { item.downloadedBytes = segments.reduce(0) { $0 + $1.downloaded } }
     }
 

@@ -71,6 +71,13 @@ struct DownloadRowView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if item.isComplete, let note = item.note {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                    }
                 }
 
                 VStack(alignment: .trailing, spacing: 4) {
@@ -111,6 +118,7 @@ struct DownloadRowView: View {
                     manager.cancel(item)
                 }
                 .buttonStyle(.bordered)
+                .help(item.convertingFile == nil ? "Stop, and delete what was downloaded" : "Skip the conversion. The downloaded file is kept.")
                 .disabled(!item.isControllable)
 
                 if item.isScheduled {

@@ -352,7 +352,7 @@ final class HTTPTransfer: NSObject, Transfer, URLSessionDataDelegate {
             file = nil
             let destination = uniqueDestination(folder: folder, filename: filename)
             try FileManager.default.moveItem(at: partURL, to: destination)
-            emit(.finished(destination))
+            emit(.finished(destination, isNew: true))
         } catch {
             emit(.failed("Could not save the file: \(error.localizedDescription)"))
         }

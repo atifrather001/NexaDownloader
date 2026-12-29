@@ -36,6 +36,9 @@ then follow [Build & Install](#build--install).
   - **Audio tracks** (best audio / specific bitrate)
   - **Subtitles / SRT** (auto-fetched and embedded)
   Downloads with yt-dlp merge video + audio + subtitles automatically.
+- **Plex direct play**: finished videos are checked, and converted only if Plex couldn't play them directly.
+  See [Plex and volume](#plex-and-volume).
+- **Volume**: optionally raise the sound of finished videos, by 3 dB unless you choose another amount.
 - **Speed limit**: optional max speed in KB/s (empty = unlimited).
 - **Save location**: choose your default downloads folder.
 - **URL scheme**: `nexadownload://download?url=...` lets other apps/extensions send links.
@@ -156,6 +159,7 @@ needs Xcode installed; the script uses it automatically.
   Without range support it uses a single connection.
 - `YtDlp.swift` — lists formats with yt-dlp and downloads the chosen ones, with progress and pause/resume.
 - `Playlists.swift` + `PlaylistView.swift` — lists playlists and channels with yt-dlp. The videos take turns (`DownloadEngine.swift`).
+- `Plex.swift` — checks and converts finished videos with ffprobe and ffmpeg.
 - `Schedule.swift` — the start-time controls. The app's one-second timer starts what is due.
 - `Notices.swift` — messages above the list, such as steps left after an update.
 - `NativeMessagingHost` — a small stdio bridge. Chrome/Edge send it JSON; it launches
@@ -197,6 +201,20 @@ Choose **At a set time** when you add a download, in the app or in the Nexa menu
 - If the time is missed, the download starts as soon as the app is open and the Mac awake, and a message says so. In Settings
   you can have it stay paused instead.
 - Some sites give out links that expire after a while. Those can't be scheduled far ahead.
+
+## Plex and volume
+
+Both are off until you turn them on under **Finished Videos** in Settings. They need ffmpeg (`brew install ffmpeg`), work on
+videos downloaded from then on, and leave audio-only downloads alone. The work starts by itself when a download is finished.
+The list shows its progress, and what was done.
+
+- **Make videos direct play in Plex** gives you an MP4 with H.264 video and AAC sound that can start playing at once. Only what
+  doesn't fit is changed, so a video that is already H.264 keeps its picture untouched. `[Plex]` is added to the name.
+- **HDR and Dolby Vision** pictures are never converted, because that would lose the HDR. Those files keep their name.
+- **Raise the volume** changes the sound only. A limiter keeps loud passages from distorting.
+- The converted file replaces the downloaded one after its length, picture and sound have been checked. If anything goes wrong, or
+  you click **Cancel** during the conversion, you keep the file as it was downloaded.
+- Videos are converted one at a time. On Apple silicon the Mac's video encoder does it; Intel Macs take longer.
 
 ## About screen
 

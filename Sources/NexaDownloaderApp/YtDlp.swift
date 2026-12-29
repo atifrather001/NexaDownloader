@@ -72,6 +72,13 @@ final class ToolProcess {
         }
     }
 
+    /// Ends the tool at once. For work whose unfinished output is thrown away.
+    func kill() {
+        guard process.isRunning else { return }
+        Darwin.kill(process.processIdentifier, SIGKILL)
+        process.waitUntilExit()
+    }
+
     /// Asks the tool to stop (like Ctrl-C) and waits until it has.
     func stop() {
         guard process.isRunning else { return }
@@ -395,6 +402,8 @@ final class YtDlpTransfer: Transfer {
     private var currentTotal: Int64 = 0
     private var lastReport = Date.distantPast
     private var resultPath: String?
+    private var hasDownloaded = false
+    private var startedAt = Date()
 
     init(url: URL, job: YtDlpJob, folder: URL, tempFolder: URL, maxSpeedKBps: Int?,
          handler: @escaping (TransferEvent) -> Void) {
@@ -407,6 +416,7 @@ final class YtDlpTransfer: Transfer {
     }
 
     func start() {
+        startedAt = Date()
         guard let path = YtDlp.path else { return emit(.failed(YtDlp.missing.localizedDescription, affectsAll: true)) }
         guard !job.formatSelector.contains("+") || Tools.find("ffmpeg") != nil else {
             return emit(.failed("ffmpeg is needed to join video and sound. In Terminal, run: brew install ffmpeg", affectsAll: true))
@@ -439,7 +449,7 @@ final class YtDlpTransfer: Transfer {
                  "--", url.absoluteString]
         process.run(path, args, onLine: { [weak self] in self?.handle(line: $0) }) { [self] status, _, errors in
             if status == 0, let resultPath, FileManager.default.fileExists(atPath: resultPath) {
-                emit(.finished(URL(fileURLWithPath: resultPath)))
+                emit(.finished(URL(fileURLWithPath: resultPath), isNew: hasDownloaded || changed(resultPath)))
             } else {
                 let error = YtDlpError(output: errors)
                 emit(.failed(error.localizedDescription, affectsAll: error.affectsAll))
@@ -452,6 +462,13 @@ final class YtDlpTransfer: Transfer {
         return []
     }
 
+    /// yt-dlp also succeeds if the file was there before, and then leaves it alone.
+    private func changed(_ path: String) -> Bool {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return true }
+        return TimeInterval(info.st_ctimespec.tv_sec) >= startedAt.timeIntervalSince1970 - 2
+    }
+
     private func handle(line: String) {
         if line.hasPrefix("NEXAFILE|") {
             resultPath = String(line.dropFirst("NEXAFILE|".count))
@@ -460,6 +477,7 @@ final class YtDlpTransfer: Transfer {
         } else if let range = line.range(of: "NEXA|") {
             let fields = line[range.upperBound...].split(separator: "|").map { Double($0).map { Int64($0) } }
             guard fields.count == 3, let downloaded = fields[0] else { return }
+            hasDownloaded = true
             if downloaded < current { finishedBytes += current } // the next stream started
             current = downloaded
             currentTotal = fields[1] ?? fields[2] ?? 0
