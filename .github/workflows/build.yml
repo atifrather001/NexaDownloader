@@ -5,7 +5,8 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    strategy: {fail-fast: false, matrix: {os: [macos-14, macos-15]}}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -58,4 +59,4 @@ jobs:
           P
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: shots, path: /tmp/*.png, retention-days: 1, if-no-files-found: ignore}
+        with: {name: "shots-${{ matrix.os }}", path: /tmp/*.png, retention-days: 1, if-no-files-found: ignore}
