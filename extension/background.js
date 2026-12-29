@@ -10,8 +10,9 @@ const HOST = "com.nexadownloader.host";
 function prepare(request, tab) {
   const message = { ...request };
   if (message.action === "formats" || (message.action === "download" && !message.format)) {
-    // The tab's title: an embedded player's own title is rarely useful.
-    message.title = (tab && tab.title) || message.title;
+    // The tab's title: an embedded player's own title is rarely useful. A
+    // preview is of another page than the tab's.
+    if (!message.preview) message.title = (tab && tab.title) || message.title;
   }
   if (message.action === "download") message.id = crypto.randomUUID();
   return message;

@@ -53,7 +53,7 @@
 
   const MENU_CSS = `
     :host { all: initial; }
-    .menu { position: fixed; width: 290px; box-sizing: border-box; pointer-events: auto;
+    .menu { position: fixed; width: min(290px, calc(100vw - 16px)); box-sizing: border-box; pointer-events: auto;
       display: flex; flex-direction: column; overflow: hidden; background: #fff; color: #1b1b1b;
       border: 1px solid #c8ccd1; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.35);
       font: 13px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
@@ -171,9 +171,10 @@
 
   class Menu {
     constructor(anchor) {
-      if (openMenu) openMenu.close();
+      if (openMenu) openMenu.giveWay();
       openMenu = this;
       this.anchor = anchor;
+      this.anchorRect = anchor.getBoundingClientRect();
       this.waiting = []; // resolvers of unanswered requests, oldest first
       this.host = el("div");
       const root = this.host.attachShadow({ mode: "open" });
@@ -230,9 +231,20 @@
       if (openMenu === this) openMenu = null;
     }
 
+    // Another menu opens. A one-click download that is still looking up the video
+    // carries on out of sight; anything else ends here.
+    giveWay() {
+      if (!this.preparing) return this.close();
+      this.host.remove();
+      openMenu = null;
+    }
+
     place() {
-      if (!this.anchor.isConnected) return this.close();
-      const a = this.anchor.getBoundingClientRect();
+      // The preview of a video can end, and its button go, while its download goes on.
+      const gone = !this.anchor.isConnected || this.anchor.style.display === "none";
+      if (!this.anchor.isConnected && !this.oneClick) return this.close();
+      if (!gone) this.anchorRect = this.anchor.getBoundingClientRect();
+      const a = this.anchorRect;
       const below = window.innerHeight - a.bottom - 12;
       const above = a.top - 12;
       const up = below < 200 && above > below;
@@ -255,8 +267,13 @@
     }
 
     showError(message) {
-      this.busy = false;
-      this.show("NexaDownloader", el("div", "body error", message));
+      this.busy = this.preparing = false;
+      if (openMenu !== this) {
+        if (openMenu) return this.close();
+        overlayLayer.appendChild(this.host);
+        openMenu = this;
+      }
+      this.show(this.name || "NexaDownloader", el("div", "body error", message));
     }
 
     showWaiting(text, ...more) {
@@ -264,7 +281,7 @@
       const track = el("div", "track");
       track.appendChild(el("div", "bar"));
       body.append(track, ...more);
-      this.show(document.title || "Video", body);
+      this.show(this.name || document.title || "Video", body);
     }
 
     playlistButton() {
@@ -352,6 +369,21 @@
       this.show(info.title, ...parts);
     }
 
+    // Small players: no list to choose from, the best quality starts at once.
+    async downloadBest(page) {
+      this.oneClick = this.busy = this.preparing = true;
+      this.name = page.title;
+      this.showWaiting("Finding the best quality…");
+      const info = await this.request({ action: "formats", ...page });
+      if (this.closed) return;
+      if (!info.ok) return this.showError(info.message);
+      const best = info.options.find((o) => o.hasVideo) || info.options[0]; // listed best first
+      await this.download({
+        url: info.url, referrer: info.referrer, title: info.title, fixedTitle: info.fixedTitle,
+        format: best.format, suffix: best.suffix, hasVideo: best.hasVideo, size: best.size
+      }, info.title + " · " + best.label);
+    }
+
     async download(message, name) {
       this.busy = true; // a click elsewhere no longer closes the menu
       const body = el("div", "body wait");
@@ -368,6 +400,8 @@
       const started = await this.request({ action: "download", ...message });
       if (this.closed) return;
       if (!started.ok) return this.showError(started.message);
+      this.preparing = false;
+      if (openMenu !== this) return this.close(); // the app has it now
       const id = started.id;
       cancel.addEventListener("click", async () => {
         cancel.disabled = true;
@@ -442,20 +476,124 @@
   }
 
   // A page whose video comes in several qualities: let the user pick one.
-  function downloadPage(anchor, media) {
+  function downloadPage(anchor, media, url) {
     new Menu(anchor).chooseFormat({
-      url: pageUrl(),
+      url,
       media: media, // stream the page is playing, for sites yt-dlp doesn't know
-      // Inside an embedded player, the page around it is what the site expects.
-      referrer: window !== window.top ? document.referrer : pageUrl(),
+      referrer: pageReferrer(),
       title: document.title
     });
+  }
+
+  // Inside an embedded player, the page around it is what the site expects.
+  function pageReferrer() {
+    return window !== window.top ? document.referrer : pageUrl();
   }
 
   function toggleMenu(anchor, open) {
     if (openMenu && openMenu.anchor === anchor) openMenu.close();
     else open();
   }
+
+  // ---- Which video a player shows ---------------------------------------
+
+  const ON_YOUTUBE = /(^|\.)youtube\.com$/.test(location.hostname);
+
+  function parentOf(node) {
+    return node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
+  }
+
+  // The link a preview belongs to: around the video, or a cover laid over it.
+  function previewLink(video) {
+    const here = pageUrl().split("#")[0];
+    const site = (host) => host.split(".").slice(-2).join(".");
+    const leadsElsewhere = (a) => /^https?:$/.test(a.protocol) && site(a.hostname) === site(location.hostname) &&
+      a.href.split("#")[0] !== here;
+    for (let node = parentOf(video); node; node = parentOf(node)) {
+      if (node.localName === "a" && node.href && leadsElsewhere(node)) return node;
+    }
+    const r = video.getBoundingClientRect();
+    for (const node of document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)) {
+      if (node === video) break; // what follows lies behind the video
+      const a = node.closest("a[href]");
+      if (!a || !leadsElsewhere(a)) continue;
+      const c = a.getBoundingClientRect();
+      const covers = Math.min(c.right, r.right) - Math.max(c.left, r.left) >= r.width * 0.8 &&
+        Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top) >= r.height * 0.8;
+      if (covers && c.width * c.height <= r.width * r.height * 2) return a;
+    }
+    return null;
+  }
+
+  // The address of a post in a feed, whose page shows many videos.
+  function postUrl(video) {
+    for (let node = parentOf(video); node; node = parentOf(node)) {
+      if (node.localName === "shreddit-post" && node.getAttribute("permalink")) {
+        return new URL(node.getAttribute("permalink"), location.href).href;
+      }
+      if (node.localName === "article" && /(^|\.)(x|twitter)\.com$/.test(location.hostname)) {
+        const time = node.querySelector('a[href*="/status/"] time');
+        if (time) return time.closest("a").href;
+      }
+    }
+    return null;
+  }
+
+  // { url, title, oneClick }: the page of the video in this player, which on
+  // previews, miniplayers and feeds is not the page being viewed.
+  function describe(video) {
+    const link = previewLink(video);
+    if (link) {
+      const title = (link.getAttribute("aria-label") || link.title || link.textContent || "").trim().slice(0, 150);
+      return { url: link.href, title: title || document.title, oneClick: true, preview: true };
+    }
+    if (ON_YOUTUBE && window === window.top && !/^\/(watch|shorts|live|embed|clip)\b/.test(location.pathname)) {
+      video.dispatchEvent(new CustomEvent("nexa-video-id", { bubbles: true })); // answered by youtube.js
+      const player = video.closest(".html5-video-player");
+      const id = player && player.dataset.nexaVideoId;
+      return { url: id ? "https://www.youtube.com/watch?v=" + id : null, title: document.title, oneClick: true };
+    }
+    const r = video.getBoundingClientRect();
+    return { url: postUrl(video) || pageUrl(), title: document.title, oneClick: r.width * r.height < 520 * 293 };
+  }
+
+  function downloadVideo(btn, about) {
+    const src = about.src;
+    // Blob/MSE sources (YouTube etc.) are not direct files: hand the
+    // page URL to the app so yt-dlp can resolve the real formats.
+    const web = /^https?:/i.test(src);
+    const direct = web && !/\.(m3u8|mpd)(\?|#|$)/i.test(src);
+    if (direct && !about.preview) return downloadFile(btn, src, "video");
+    if (!about.url) {
+      return new Menu(btn).showError("Could not tell which video this is. Open the video's page and try again.");
+    }
+    // Next to other videos, a stream the page loaded may not be this video's.
+    const media = web ? src : about.url === pageUrl() ? currentStream() : undefined;
+    if (!about.oneClick) return downloadPage(btn, media, about.url);
+    new Menu(btn).downloadBest({ url: about.url, media, referrer: pageReferrer(), title: about.title, preview: about.preview });
+  }
+
+  // Sites end a preview as soon as the pointer leaves it, also when it moves onto
+  // our button. So the button under the pointer stays, and remembers its video.
+  let held = null; // { btn, about }
+
+  function hold(btn, video) {
+    const about = { ...describe(video), src: video.currentSrc || video.src || "" };
+    btn.title = about.oneClick ? "Download this video in the best quality with NexaDownloader"
+      : "Download this video with NexaDownloader";
+    held = { btn, about };
+  }
+
+  // Runs before the site hears that the pointer has left the video.
+  window.addEventListener("pointerout", (e) => {
+    if (held && e.target === held.btn) {
+      held = null;
+      schedulePosition();
+    }
+    for (const [video, btn] of videoButtons) {
+      if (btn === e.relatedTarget && btn !== e.target) hold(btn, video);
+    }
+  }, { passive: true, capture: true });
 
   // One fixed overlay layer that never affects page layout.
   const overlayLayer = document.createElement("div");
@@ -535,18 +673,21 @@
 
       let btn = videoButtons.get(video);
       if (!visible) {
-        if (btn) btn.style.display = "none";
+        if (btn && !(held && held.btn === btn)) btn.style.display = "none";
         return;
       }
       if (!btn) {
         btn = createFloatingButton(() => {
-          const src = video.currentSrc || video.src || "";
-          // Blob/MSE sources (YouTube etc.) are not direct files: hand the
-          // page URL to the app so yt-dlp can resolve the real formats.
-          const direct = /^https?:/i.test(src) && !/\.(m3u8|mpd)(\?|#|$)/i.test(src);
-          toggleMenu(btn, () => direct
-            ? downloadFile(btn, src, "video")
-            : downloadPage(btn, /^https?:/i.test(src) ? src : currentStream()));
+          if (!held || held.btn !== btn) hold(btn, video); // reached without a pointer
+          const about = held.about;
+          const menu = openMenu && openMenu.anchor === btn ? openMenu : null;
+          // One <video> can preview many videos in turn: only its own menu is toggled.
+          if (menu && menu.source === about.url) {
+            if (!menu.preparing) menu.close(); // a double click must not cancel
+            return;
+          }
+          downloadVideo(btn, about);
+          if (openMenu) openMenu.source = about.url;
         });
         overlayLayer.appendChild(btn);
         videoButtons.set(video, btn);
@@ -570,7 +711,7 @@
     videos = collectVideos(document, []);
     updateListButton();
     for (const [video, btn] of videoButtons) {
-      if (!video.isConnected) {
+      if (!video.isConnected && !(held && held.btn === btn)) {
         btn.remove();
         videoButtons.delete(video);
       }
@@ -617,6 +758,7 @@
 
   // Throttled listeners; cheap on any site.
   window.addEventListener("scroll", schedulePosition, { passive: true, capture: true });
+  window.addEventListener("wheel", () => { held = null; }, { passive: true, capture: true });
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("pointerover", schedulePosition, { passive: true });
 

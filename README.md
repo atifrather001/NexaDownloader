@@ -28,6 +28,7 @@ then follow [Build & Install](#build--install).
   videos and the highest quality you want. See [Playlists and channels](#playlists-and-channels).
 - **Scheduler**: start a download, or a whole playlist, at a set time. See [Scheduled downloads](#scheduled-downloads).
 - **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
+- **Small players**: on YouTube's hover previews and miniplayer, and on other small videos, one click on **Nexa** downloads that video in the best quality it comes in, without a list to choose from.
 - **Safari**: the same button and menu, from an extension inside the app. See [Safari](#safari).
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
 - **YouTube & streaming sites**: when a video page is detected, NexaDownloader uses yt-dlp to list **all available formats** and lets you pick:
@@ -164,7 +165,7 @@ needs Xcode installed; the script uses it automatically.
   over a local message port, and starts the app in the background if needed.
 - `extension/` — Manifest V3 content script + background worker. The content script
   injects a floating **"Nexa" button** over `<video>` elements (top-right of the video).
-  Clicking opens a menu under the button. The native host fills it by running
+  `youtube.js` only tells it which video YouTube's miniplayer is playing. Clicking opens a menu under the button. The native host fills it by running
   `NexaDownloader --formats`, passes your choice to the app, and reports progress.
 
 ## YouTube / streaming-site workflow
