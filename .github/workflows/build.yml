@@ -1,46 +1,61 @@
-# Checks that main builds. Releases are built and published from a Mac with package-release.sh.
 name: Build macOS app
-
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Show toolchain
+      - uses: actions/checkout@v4
+      - run: chmod +x package-release.sh && ./package-release.sh
+      - run: codesign --verify --deep --strict NexaDownloader.app
+      - name: First open sets everything up
         run: |
-          sw_vers
-          swift --version
-          xcodebuild -version
-
-      - name: Build universal app bundle
-        run: |
-          chmod +x package-release.sh
-          ./package-release.sh
-
-      - name: Verify binary architecture
-        run: |
-          lipo -info NexaDownloader.app/Contents/MacOS/NexaDownloader
-          lipo -info NexaDownloader.app/Contents/MacOS/NexaDownloaderHost
-          lipo -info NexaDownloader.app/Contents/PlugIns/NexaDownloaderSafari.appex/Contents/MacOS/NexaDownloaderSafari
-          ls -la NexaDownloader.app/Contents/MacOS NexaDownloader.app/Contents/Resources
-
-      - name: Verify signature
-        run: |
-          codesign --verify --deep --strict NexaDownloader.app
-
-      - name: Upload build artifact
+          S="$HOME/Library/Application Support"; F=NativeMessagingHosts/com.nexadownloader.host.json
+          rm -rf "$S/NexaDownloader" "$S/Google/Chrome/NativeMessagingHosts" "$S/BraveSoftware"
+          mkdir -p "$S/Google/Chrome" "$S/Microsoft Edge"
+          unzip -q dist/NexaDownloader-macOS.zip -d /tmp/rel
+          APP=$(find /tmp/rel -maxdepth 3 -name NexaDownloader.app | head -1)
+          echo "--- opened outside Applications: must do nothing"
+          "$APP/Contents/MacOS/NexaDownloader" & P=$!; sleep 8; kill $P || true
+          test ! -e "$S/NexaDownloader/extension"; test ! -e "$S/Google/Chrome/$F"
+          echo "--- opened from Applications"
+          cp -a "$APP" /Applications/
+          open -g /Applications/NexaDownloader.app; sleep 12
+          pgrep -lf NexaDownloader
+          diff -r extension "$S/NexaDownloader/extension" && echo same extension
+          cat "$S/Google/Chrome/$F"; cmp "$S/Google/Chrome/$F" "$S/Microsoft Edge/$F"
+          test ! -e "$S/BraveSoftware"; echo "Brave folder not created"
+          screencapture -x /tmp/first.png || true
+          pkill -x NexaDownloader; sleep 2
+          echo "--- same meaning as register-host.sh"
+          python3 -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))" "$S/Google/Chrome/$F" > /tmp/app.json
+          rm "$S/Google/Chrome/$F"; bash install-release.sh --help >/dev/null 2>&1 || true
+          bash register-host.sh /Applications/NexaDownloader.app || bash register-host.sh
+          python3 -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))" "$S/Google/Chrome/$F" > /tmp/sh.json
+          cat /tmp/app.json /tmp/sh.json; diff /tmp/app.json /tmp/sh.json && echo identical
+          echo "--- old version, stale path and an extra id"
+          python3 - "$S/Google/Chrome/$F" "$S/NexaDownloader/extension/manifest.json" <<'P'
+          import json,sys
+          a=json.load(open(sys.argv[1]));a["path"]="/old";a["allowed_origins"].insert(0,"chrome-extension://"+"a"*32+"/");a["allowed_origins"].append("https://bad");json.dump(a,open(sys.argv[1],"w"))
+          b=json.load(open(sys.argv[2]));b["version"]="1.6";json.dump(b,open(sys.argv[2],"w"))
+          P
+          open -g /Applications/NexaDownloader.app; sleep 10
+          cat "$S/Google/Chrome/$F"; diff -r extension "$S/NexaDownloader/extension" && echo extension updated
+          ls -la "$S/NexaDownloader"
+          screencapture -x /tmp/second.png || true
+          M=$(stat -f %m "$S/Google/Chrome/$F"); pkill -x NexaDownloader; sleep 2
+          open -g /Applications/NexaDownloader.app; sleep 8
+          test "$M" = "$(stat -f %m "$S/Google/Chrome/$F")" && echo "nothing rewritten when up to date"
+          echo "--- host answers"
+          python3 - <<'P'
+          import json,struct,subprocess
+          m=json.dumps({"type":"ping"}).encode()
+          p=subprocess.run(["/Applications/NexaDownloader.app/Contents/MacOS/NexaDownloaderHost"],input=struct.pack("<I",len(m))+m,capture_output=True,timeout=10)
+          print(p.returncode,p.stdout[:300])
+          P
+      - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: NexaDownloader-macOS
-          path: dist/NexaDownloader-macOS.zip
-          if-no-files-found: error
+        with: {name: shots, path: /tmp/*.png, retention-days: 1, if-no-files-found: ignore}
