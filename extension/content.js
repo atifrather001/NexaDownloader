@@ -79,7 +79,7 @@
     .body { padding: 12px; overflow-y: auto; overflow-wrap: anywhere; }
     .error { color: #b3261e; }
     .track { height: 6px; margin: 8px 0; border-radius: 3px; overflow: hidden; background: #e3e6e9; }
-    .bar { height: 100%; width: 0; background: #0078d4; transition: width .3s; }
+    .bar { height: 100%; width: 0; background: #0078d4; }
     .wait .bar { width: 30%; animation: slide 1.2s infinite ease-in-out; }
     @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
     .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
@@ -96,7 +96,7 @@
       .track { background: #45494e; }
       .error { color: #ff8a80; }
     }
-    @media (prefers-reduced-motion: reduce) { .wait .bar { animation: none; width: 100%; opacity: .5; } .bar { transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .wait .bar { animation: none; width: 100%; opacity: .5; } }
   `;
 
   // Built without innerHTML: sites such as YouTube forbid it.
@@ -323,8 +323,8 @@
           });
           if (this.closed) return;
           if (!added.ok) return this.showError(added.message);
-          this.show(info.title, el("div", "body", startAt ? startText(startAt)
-            : "Added to NexaDownloader. The videos download one after the other, in a folder named after this list."));
+          if (!startAt) return this.close();
+          this.show(info.title, el("div", "body", startText(startAt)));
         });
         list.appendChild(row);
       }
@@ -386,16 +386,11 @@
 
     async download(message, name) {
       this.busy = true; // a click elsewhere no longer closes the menu
-      const body = el("div", "body wait");
-      const text = el("div", "", "Starting…");
-      const track = el("div", "track");
-      const bar = el("div", "bar");
-      track.appendChild(bar);
+      this.name = name;
       const actions = el("div", "actions");
       const cancel = el("button", "action", "Cancel");
       actions.appendChild(cancel);
-      body.append(text, track, actions);
-      this.show(name, body);
+      this.showWaiting("Starting…", actions);
 
       const started = await this.request({ action: "download", ...message });
       if (this.closed) return;
@@ -409,7 +404,9 @@
         this.close();
       });
 
-      let missing = 0, last = null;
+      // Stay until the download is under way, so that a refusal by the site is
+      // seen here. From then on the app's list shows the progress.
+      let missing = 0;
       const poll = async () => {
         const s = await this.request({ action: "status", id });
         if (this.closed) return;
@@ -419,54 +416,28 @@
           return this.chooseFormat({ url: message.url, referrer: message.referrer, title: document.title, media: currentStream() });
         }
         if (s.status === "failed") return this.showError(s.error || "The download failed.");
-        if (s.status === "unknown" && ++missing > 20) {
+        if (s.status === "unknown" && ++missing > 40) {
           return this.showError("NexaDownloader did not start the download. Open the app and try again.");
         }
         if (s.status === "scheduled") {
           this.busy = false;
           return this.show(name, el("div", "body", startText(message.startAt)));
         }
-        if (s.status === "completed") {
-          this.busy = false;
-          const done = el("div", "body", "Download complete · " + formatBytes(s.totalBytes));
-          const row = el("div", "actions");
-          const reveal = el("button", "action", "Show in Finder");
-          reveal.addEventListener("click", async () => {
-            const r = await this.request({ action: "reveal", id });
-            if (r.ok) this.close(); else this.showError(r.message);
-          });
-          row.appendChild(reveal);
-          done.appendChild(row);
-          return this.show(s.filename || name, done);
-        }
-
-        const now = Date.now();
-        const known = s.status === "downloading" && s.totalBytes > 0;
-        body.classList.toggle("wait", !known && s.status !== "paused");
-        bar.style.width = known ? Math.min(100, 100 * s.downloadedBytes / s.totalBytes) + "%" : "";
-        if (s.status === "downloading") {
-          const speed = last && s.downloadedBytes > last.bytes
-            ? " · " + formatBytes((s.downloadedBytes - last.bytes) * 1000 / (now - last.time)) + "/s" : "";
-          text.textContent = (formatBytes(s.downloadedBytes) || "0 B") +
-            (known ? " of " + formatBytes(s.totalBytes) : "") + speed;
-          last = { bytes: s.downloadedBytes, time: now };
-        } else {
-          text.textContent = { merging: "Finishing…", paused: "Paused in NexaDownloader" }[s.status] || "Connecting…";
-        }
-        this.timer = setTimeout(poll, 1000);
+        if (["downloading", "merging", "completed", "paused"].includes(s.status)) return this.close();
+        this.timer = setTimeout(poll, 500);
       };
       poll();
     }
   }
 
-  // Clicking elsewhere closes the menu, unless it is showing a download.
+  // Clicking elsewhere closes the menu, unless it is starting a download.
   document.addEventListener("pointerdown", (e) => {
     if (!openMenu || openMenu.busy) return;
     const path = e.composedPath();
     if (!path.includes(openMenu.anchor) && !path.includes(openMenu.host)) openMenu.close();
   }, { passive: true, capture: true });
 
-  // A file the browser can point to directly: start at once and show progress.
+  // A file the browser can point to directly: start at once.
   function downloadFile(anchor, url, kind) {
     let name = new URL(url).pathname.split("/").pop();
     try { name = decodeURIComponent(name); } catch (_) {}

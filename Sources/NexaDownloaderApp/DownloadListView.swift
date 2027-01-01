@@ -3,11 +3,66 @@ import AppKit
 
 struct DownloadListView: View {
     @ObservedObject var manager: DownloadManager
+    @State private var selected: Set<UUID> = []
+    /// The downloads Remove Selected is asking about.
+    @State private var removing: [DownloadItem] = []
+
+    /// Only what is on screen, so nothing is removed unseen.
+    private var selectedItems: [DownloadItem] { manager.filteredItems.filter { selected.contains($0.id) } }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if !manager.filteredItems.isEmpty {
+                selectionBar
+                Divider()
+            }
+            list
+        }
+        .onChange(of: manager.filter) { selected = [] }
+        .confirmationDialog(removing.count == 1 ? "Remove 1 download from the list?" : "Remove \(removing.count) downloads from the list?",
+                            isPresented: Binding(get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
+            Button("Remove", role: .destructive) { [removing] in remove(removing) }
+        } message: {
+            Text(removeWarning(removing))
+        }
+    }
+
+    private var selectionBar: some View {
+        let chosen = selectedItems, all = manager.filteredItems
+        return HStack(spacing: 12) {
+            Toggle("Select All", isOn: Binding(get: { chosen.count == all.count },
+                                               set: { selected = $0 ? Set(all.map(\.id)) : [] }))
+                .toggleStyle(.checkbox)
+            if !chosen.isEmpty {
+                Text("\(chosen.count) selected").foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer()
+            Button("Remove Selected", systemImage: "minus.circle") {
+                // Nothing is lost by taking finished or cancelled downloads off the list.
+                if chosen.allSatisfy({ $0.isComplete || $0.isCancelled }) { remove(chosen) } else { removing = chosen }
+            }
+            .buttonStyle(.bordered)
+            .help("Take the ticked downloads off this list. Finished files and the log are kept.")
+            .disabled(chosen.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    private func remove(_ chosen: [DownloadItem]) {
+        manager.remove(chosen)
+        selected.subtract(chosen.map(\.id))
+    }
+
+    private func isSelected(_ item: DownloadItem) -> Binding<Bool> {
+        Binding(get: { selected.contains(item.id) },
+                set: { if $0 { selected.insert(item.id) } else { selected.remove(item.id) } })
+    }
+
+    private var list: some View {
         List {
             ForEach(manager.filteredItems) { item in
-                DownloadRowView(item: item, manager: manager)
+                DownloadRowView(item: item, manager: manager, isSelected: isSelected(item))
             }
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -31,9 +86,26 @@ struct DownloadListView: View {
     }
 }
 
+func removeWarning(_ chosen: [DownloadItem]) -> String {
+    var lines: [String] = []
+    let converting = chosen.filter { !$0.isComplete && $0.convertingFile != nil }.count
+    let unfinished = chosen.filter { !$0.isComplete && !$0.isCancelled }.count - converting
+    if unfinished > 0 {
+        lines.append(unfinished == 1 ? "1 unfinished download will stop, and what it has downloaded so far is deleted."
+                                     : "\(unfinished) unfinished downloads will stop, and what they have downloaded so far is deleted.")
+    }
+    if converting > 0 {
+        lines.append(converting == 1 ? "1 conversion will stop. The downloaded file is kept."
+                                     : "\(converting) conversions will stop. The downloaded files are kept.")
+    }
+    lines.append("Your finished files and the Logs tab are not affected.")
+    return lines.joined(separator: "\n")
+}
+
 struct DownloadRowView: View {
     @ObservedObject var item: DownloadItem
     @ObservedObject var manager: DownloadManager
+    @Binding var isSelected: Bool
 
     private var mainAction: String {
         item.isPausable ? "Pause" : item.isScheduled ? "Start Now" : item.isCancelled ? "Start Again" : "Resume"
@@ -47,6 +119,11 @@ struct DownloadRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
+                Toggle("Select \(item.displayName)", isOn: $isSelected)
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .frame(height: 34)
+                    .help("Tick to remove it with Remove Selected")
                 // Icon
                 Image(systemName: item.iconName)
                     .font(.system(size: 34))
@@ -167,7 +244,7 @@ struct DownloadRowView: View {
                 NSPasteboard.general.setString(item.url.absoluteString, forType: .string)
             }
             Divider()
-            Button("Remove from list") { manager.remove(item) }
+            Button("Remove from list") { manager.remove([item]) }
         }
     }
 }

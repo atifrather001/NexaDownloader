@@ -22,12 +22,14 @@ then follow [Build & Install](#build--install).
 - **Resume** a paused or failed download from where it stopped, or all of them with **Resume All**.
 - **Clear Completed**: takes finished downloads off the list. The files stay where they are.
 - **Clear All**: empties the list after you confirm. Unfinished downloads lose their partial files; running ones stay.
+- **Remove Selected**: tick downloads, or **Select All**, and take just those off the list. Finished files stay where they are.
+  It asks first if a ticked download isn't finished, because that stops it and deletes its partial file.
 - **Logs**: a tab that records every finished download with its date, size and location, also after the list is cleared.
   **Export CSV…** saves it for Numbers or Excel, and **Clear Logs…** empties it. Neither touches the downloaded files.
 - **Playlists and channels**: paste the address of a YouTube playlist or channel, or use the Nexa button on its page. Pick the
   videos and the highest quality you want. See [Playlists and channels](#playlists-and-channels).
 - **Scheduler**: start a download, or a whole playlist, at a set time. See [Scheduled downloads](#scheduled-downloads).
-- **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, then shows progress there. The app downloads in the background.
+- **Browser integration**: the Chrome/Edge/Brave extension puts a **Nexa** button on videos and next to file links (`.mp4`, `.zip`, `.pdf`, …). Clicking it opens a small menu under the button with the available qualities and subtitles, and closes as soon as the download has started. The app's list shows the progress.
 - **Small players**: on YouTube's hover previews and miniplayer, and on other small videos, one click on **Nexa** downloads that video in the best quality it comes in, without a list to choose from.
 - **Safari**: the same button and menu, from an extension inside the app. See [Safari](#safari).
 - **Videos on any site**: works in embedded and custom players too. If yt-dlp doesn't know the page, the app uses the HLS/DASH stream the page is playing.
@@ -170,7 +172,7 @@ needs Xcode installed; the script uses it automatically.
 - `extension/` — Manifest V3 content script + background worker. The content script
   injects a floating **"Nexa" button** over `<video>` elements (top-right of the video).
   `youtube.js` only tells it which video YouTube's miniplayer is playing. Clicking opens a menu under the button. The native host fills it by running
-  `NexaDownloader --formats`, passes your choice to the app, and reports progress.
+  `NexaDownloader --formats`, passes your choice to the app, and tells the menu when the download has started, or why it couldn't.
 
 ## YouTube / streaming-site workflow
 

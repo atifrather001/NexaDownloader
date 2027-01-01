@@ -587,10 +587,15 @@ final class DownloadManager: ObservableObject {
         setStatus(.failed, for: item)
     }
 
-    func remove(_ item: DownloadItem) {
-        stopTransfer(for: item)
-        if !item.isComplete, !keepUnconverted(item) { discardPartialData(for: item) }
-        items.removeAll { $0.id == item.id }
+    /// Takes `chosen` off the list, with the partial files of unfinished ones. Running ones are
+    /// stopped first. Finished files and the log are kept.
+    func remove(_ chosen: [DownloadItem]) {
+        let ids = Set(chosen.map(\.id))
+        for item in items where ids.contains(item.id) {
+            stopTransfer(for: item)
+            if !item.isComplete, !keepUnconverted(item) { discardPartialData(for: item) }
+        }
+        items.removeAll { ids.contains($0.id) }
         saveDownloads()
     }
 
@@ -620,14 +625,8 @@ final class DownloadManager: ObservableObject {
     /// False for videos of a playlist that are waiting for their turn.
     func isRunning(_ item: DownloadItem) -> Bool { transfers[item.id] != nil }
 
-    /// Takes `chosen` off the list, with the partial files of unfinished ones. Any that have
-    /// started again since they were chosen are left alone. Finished files and the log are kept.
-    func clear(_ chosen: [DownloadItem]) {
-        let ids = Set(chosen.filter { !isRunning($0) }.map(\.id))
-        for item in items where ids.contains(item.id) && !item.isComplete && !keepUnconverted(item) { discardPartialData(for: item) }
-        items.removeAll { ids.contains($0.id) }
-        saveDownloads()
-    }
+    /// For Clear All: any of `chosen` that have started again in the meantime are left alone.
+    func clear(_ chosen: [DownloadItem]) { remove(chosen.filter { !isRunning($0) }) }
 
     func revealInFinder(_ item: DownloadItem) {
         guard let url = item.destinationURL else { return }
